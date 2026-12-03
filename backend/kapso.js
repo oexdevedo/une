@@ -103,6 +103,38 @@ async function sendTextMessage(phoneNumberId, to, text, apiKey = DEFAULT_KAPSO_A
   return data;
 }
 
+async function sendTemplateMessage(phoneNumberId, to, templateName, languageCode = 'pt_BR', components = [], apiKey = DEFAULT_KAPSO_API_KEY) {
+  const cleanTo = String(to || '').split('@')[0].replace(/\D/g, '');
+  if (!cleanTo) {
+    throw new Error('Número de destino inválido para envio de template via Kapso');
+  }
+
+  const res = await fetch(`https://api.kapso.ai/meta/whatsapp/v24.0/${phoneNumberId}/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-API-Key': apiKey
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      to: cleanTo,
+      type: 'template',
+      template: {
+        name: templateName,
+        language: { code: languageCode },
+        ...(components && components.length > 0 ? { components } : {})
+      }
+    })
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    const errMsg = data?.error?.message || data?.message || `Erro Kapso Template (${res.status})`;
+    throw new Error(errMsg);
+  }
+  return data;
+}
+
 module.exports = {
   DEFAULT_KAPSO_API_KEY,
   DEFAULT_KAPSO_PHONE_NUMBER_ID,
@@ -110,5 +142,6 @@ module.exports = {
   getKapsoConfig,
   saveKapsoConfig,
   getPhoneNumbers,
-  sendTextMessage
+  sendTextMessage,
+  sendTemplateMessage
 };

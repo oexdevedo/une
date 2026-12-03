@@ -13,6 +13,7 @@ import {
 } from 'pixelarticons/react';
 import { QRCodeSVG } from 'qrcode.react';
 import EmailConnectionCard from './EmailConnectionCard';
+import KapsoConnectionCard from './KapsoConnectionCard';
 import DatabaseConnectionCard from './DatabaseConnectionCard';
 import PhoneInput, { COUNTRIES } from '../../components/PhoneInput/PhoneInput';
 import { getWorkspaceId, getCurrentUser, isUserAdmin } from '../../utils/workspace';
@@ -1192,6 +1193,7 @@ export default function Connections({ isSubpage = false }) {
 
         {/* E-mail Hostinger Card */}
         <EmailConnectionCard workspaceId={workspaceId} />
+        <KapsoConnectionCard />
       </div>
 
       {/* Database Connection & Environment Variables Card - Restrito a Admin */}
