@@ -537,16 +537,37 @@ async function checkAndSend24hReminders(workspaceId = 1, options = {}) {
   let sentCount = 0;
   const results = [];
 
+  // Hora e data atuais no fuso horário de Brasília (America/Sao_Paulo)
+  const spFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hour12: false
+  });
+  const spParts = Object.fromEntries(spFormatter.formatToParts(now).map(p => [p.type, p.value]));
+  const nowHourSP = Number(spParts.hour === '24' ? 0 : spParts.hour);
+  const tomorrowDate = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const tomorrowDateStr = tomorrowDate.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+
   for (const b of bookings) {
     const bookingDate = b.start;
     const diffMs = bookingDate.getTime() - now.getTime();
     const diffHours = diffMs / (1000 * 60 * 60);
+    const bookingDateStr = bookingDate.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+
+    // Regra: avisar apenas no dia anterior, entre 09h e 20h (preferência às 09h da manhã)
+    const isDayBeforeBusinessWindow =
+      bookingDateStr === tomorrowDateStr &&
+      nowHourSP >= 9 &&
+      nowHourSP < 20;
 
     const isTargetWindow = options.forceSendBookingId === b.id 
       ? true 
-      : (options.withinHours ? (diffHours > 0 && diffHours <= options.withinHours) : (diffHours >= 20 && diffHours <= 28));
+      : (options.withinHours ? (diffHours > 0 && diffHours <= options.withinHours) : isDayBeforeBusinessWindow);
 
-    console.log(`🔍 Booking [${b.id}] "${b.title}" para ${bookingDate.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} (em ${diffHours.toFixed(1)}h) - Na janela: ${isTargetWindow}`);
+    console.log(`🔍 Booking [${b.id}] "${b.title}" para ${bookingDate.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} (em ${diffHours.toFixed(1)}h | Hora SP: ${nowHourSP}h) - Na janela: ${isTargetWindow}`);
 
     if (!isTargetWindow && !options.forceSendBookingId) {
       continue;
