@@ -3975,6 +3975,85 @@ app.post('/api/connections/whatsapp/disconnect', async (req, res) => {
   }
 });
 
+// =========================================================
+// KAPSO (API OFICIAL DO WHATSAPP / META CLOUD API)
+// =========================================================
+app.get('/api/connections/kapso', async (req, res) => {
+  try {
+    const workspaceId = getEffectiveWorkspaceId(req);
+    const kapso = require('./kapso');
+    const config = await kapso.getKapsoConfig(workspaceId);
+    let phoneNumbers = [];
+    let apiError = null;
+    try {
+      phoneNumbers = await kapso.getPhoneNumbers(config.api_key);
+    } catch (e) {
+      apiError = e.message;
+    }
+    res.json({
+      success: true,
+      config: {
+        workspace_id: config.workspace_id,
+        api_key: config.api_key ? `${config.api_key.slice(0, 6)}...${config.api_key.slice(-4)}` : '',
+        has_api_key: Boolean(config.api_key),
+        phone_number_id: config.phone_number_id,
+        display_phone_number: config.display_phone_number,
+        enabled: Boolean(config.enabled)
+      },
+      phone_numbers: phoneNumbers,
+      api_error: apiError
+    });
+  } catch (err) {
+    console.error('Erro ao consultar Kapso:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/connections/kapso', async (req, res) => {
+  try {
+    const workspaceId = getEffectiveWorkspaceId(req);
+    const kapso = require('./kapso');
+    const current = await kapso.getKapsoConfig(workspaceId);
+    const { api_key, phone_number_id, display_phone_number, enabled } = req.body;
+    const updated = await kapso.saveKapsoConfig(workspaceId, {
+      api_key: api_key && !api_key.includes('...') ? api_key : current.api_key,
+      phone_number_id: phone_number_id || current.phone_number_id,
+      display_phone_number: display_phone_number || current.display_phone_number,
+      enabled: enabled !== undefined ? enabled : Boolean(current.enabled)
+    });
+    res.json({ success: true, config: updated });
+  } catch (err) {
+    console.error('Erro ao salvar config Kapso:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/connections/kapso/test', async (req, res) => {
+  try {
+    const workspaceId = getEffectiveWorkspaceId(req);
+    const { to, message } = req.body;
+    if (!to || !message) {
+      return res.status(400).json({ success: false, error: 'Informe o número (to) e a mensagem (message).' });
+    }
+    const kapso = require('./kapso');
+    const config = await kapso.getKapsoConfig(workspaceId);
+    const result = await kapso.sendTextMessage(config.phone_number_id, to, message, config.api_key);
+    res.json({ success: true, result });
+  } catch (err) {
+    console.error('Erro ao testar envio Kapso:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/webhooks/kapso', async (req, res) => {
+  try {
+    console.log('[Kapso Webhook] Evento recebido:', JSON.stringify(req.body).slice(0, 500));
+    res.status(200).json({ received: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // APIs de Mensagens do WhatsApp
 app.get('/api/messages', async (req, res) => {
   const workspaceId = getEffectiveWorkspaceId(req);
