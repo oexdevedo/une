@@ -4047,6 +4047,15 @@ app.post('/api/connections/kapso/test', async (req, res) => {
 
 app.post('/api/webhooks/kapso', async (req, res) => {
   try {
+    const webhookSecret = process.env.KAPSO_WEBHOOK_SECRET;
+    if (webhookSecret) {
+      const crypto = require('crypto');
+      const signature = req.headers['x-hub-signature-256'] || req.headers['x-kapso-signature'] || '';
+      const expected = 'sha256=' + crypto.createHmac('sha256', webhookSecret).update(JSON.stringify(req.body || {})).digest('hex');
+      if (!signature || signature !== expected) {
+        return res.status(401).json({ error: 'Assinatura de webhook inválida' });
+      }
+    }
     console.log('[Kapso Webhook] Evento recebido:', JSON.stringify(req.body).slice(0, 500));
     res.status(200).json({ received: true });
   } catch (err) {

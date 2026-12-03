@@ -1,8 +1,8 @@
 // File: backend/kapso.js
 const db = require('./database');
 
-const DEFAULT_KAPSO_API_KEY = process.env.KAPSO_API_KEY || 'bcfbc84a307d76c6163fc9a820d6b316e4606640c932297618442f16ad0ea9a9';
-const DEFAULT_KAPSO_PHONE_NUMBER_ID = process.env.KAPSO_PHONE_NUMBER_ID || '597907523413541';
+const DEFAULT_KAPSO_API_KEY = process.env.KAPSO_API_KEY || '';
+const DEFAULT_KAPSO_PHONE_NUMBER_ID = process.env.KAPSO_PHONE_NUMBER_ID || '';
 
 async function ensureKapsoTable() {
   const database = await db.getDB();
