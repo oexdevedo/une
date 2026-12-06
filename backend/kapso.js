@@ -1,7 +1,7 @@
 // File: backend/kapso.js
 const crypto = require('crypto');
 const { WhatsAppClient } = require('@kapso/whatsapp-cloud-api');
-const db = require('./database');
+const db = require('./db');
 
 const KAPSO_API_BASE_URL = (process.env.KAPSO_API_BASE_URL || 'https://api.kapso.ai').replace(/\/+$/, '');
 const META_GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v24.0';
