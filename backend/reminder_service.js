@@ -29,7 +29,7 @@ function getPhoneNumberFromJid(jid, workspaceId = 1) {
         const phone = JSON.parse(content);
         if (phone) return String(phone);
       }
-    } catch (e) {}
+    } catch (e) { }
     return lid;
   }
   return jid.split('@')[0];
@@ -65,7 +65,7 @@ function resolveRemoteJidForPhone(workspaceId, phone) {
 
       const withoutDdi = cleanPhone.slice(2);
       const withDdi = cleanPhone;
-      
+
       const altLidFile = path.join(authDir, `lid-mapping-${withDdi}.json`);
       if (fs.existsSync(altLidFile)) {
         const lid = JSON.parse(fs.readFileSync(altLidFile, 'utf8'));
@@ -82,7 +82,7 @@ function resolveRemoteJidForPhone(workspaceId, phone) {
                 const lid = file.replace('lid-mapping-', '').replace('_reverse.json', '');
                 return `${lid}@lid`;
               }
-            } catch (e) {}
+            } catch (e) { }
           }
         }
       }
@@ -192,7 +192,7 @@ async function syncAgendaToAgendadosList(workspaceId = 1) {
       if (!name || name === 'Cliente') continue;
 
       let phone = (evt.attendee_phone || '').trim();
-      
+
       // Se não tiver telefone na agenda, tenta encontrar em contatos existentes no mesmo workspace
       if (!phone) {
         const nameParts = name.toLowerCase().split(/\s+/).filter(p => p.length >= 3);
@@ -341,100 +341,100 @@ async function getUpcomingBookings(workspaceId = 1) {
         }
       });
 
-    if (res.ok) {
-      const json = await res.json();
-      if (json.status === 'success' && Array.isArray(json.data)) {
-        for (const b of json.data) {
-          const attendee = (b.attendees && b.attendees[0]) || {};
-          const bookingKey = `cal_${b.id}`;
-          const startDate = new Date(b.start);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.status === 'success' && Array.isArray(json.data)) {
+          for (const b of json.data) {
+            const attendee = (b.attendees && b.attendees[0]) || {};
+            const bookingKey = `cal_${b.id}`;
+            const startDate = new Date(b.start);
 
-          // 1.1 Telefone: verifica se há override manual
-          let attendeePhone = (attendee.phoneNumber && attendee.phoneNumber.trim()) || '';
-          if (overrideMap.has(bookingKey)) {
-            attendeePhone = overrideMap.get(bookingKey).phone;
-          }
-
-          // 1.2 Se não tiver telefone direto, busca em contacts pelo nome do cliente
-          const attendeeName = (attendee.name && attendee.name.trim()) || 'Cliente';
-          if (!attendeePhone && attendeeName && attendeeName !== 'Cliente') {
-            const matched = allContacts.find(c => 
-              c.name.toLowerCase().includes(attendeeName.toLowerCase()) || 
-              attendeeName.toLowerCase().includes(c.name.toLowerCase())
-            );
-            if (matched && matched.phone) {
-              attendeePhone = matched.phone;
+            // 1.1 Telefone: verifica se há override manual
+            let attendeePhone = (attendee.phoneNumber && attendee.phoneNumber.trim()) || '';
+            if (overrideMap.has(bookingKey)) {
+              attendeePhone = overrideMap.get(bookingKey).phone;
             }
-          }
 
-          // 1.3 [AUTO-CADASTRO NA AGENDA]: se o agendamento não estiver em calendar_events, cadastra automaticamente!
-          try {
-            const dateStr = startDate.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-            const timeStr = startDate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
-            const existingLocal = await database.get(
-              'SELECT id, attendee_phone FROM calendar_events WHERE workspace_id = ? AND date = ? AND time = ?',
-              [workspaceId, dateStr, timeStr]
-            );
-            if (!existingLocal) {
-              await database.run(
-                `INSERT INTO calendar_events (workspace_id, title, date, time, type, attendee_name, attendee_phone)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                [workspaceId, b.title, dateStr, timeStr, 'event-work', attendeeName, attendeePhone]
+            // 1.2 Se não tiver telefone direto, busca em contacts pelo nome do cliente
+            const attendeeName = (attendee.name && attendee.name.trim()) || 'Cliente';
+            if (!attendeePhone && attendeeName && attendeeName !== 'Cliente') {
+              const matched = allContacts.find(c =>
+                c.name.toLowerCase().includes(attendeeName.toLowerCase()) ||
+                attendeeName.toLowerCase().includes(c.name.toLowerCase())
               );
-              console.log(`📅 Agendamento Cal.com cadastrado automaticamente na agenda local: ${b.title} (${dateStr} às ${timeStr})`);
-            } else if (!existingLocal.attendee_phone && attendeePhone) {
-              await database.run(
-                'UPDATE calendar_events SET attendee_phone = ?, attendee_name = ? WHERE id = ?',
-                [attendeePhone, attendeeName, existingLocal.id]
-              );
+              if (matched && matched.phone) {
+                attendeePhone = matched.phone;
+              }
             }
-          } catch (syncErr) {
-            console.error('Erro ao auto-cadastrar na agenda local:', syncErr.message);
-          }
 
-          // 1.4 [AUTO-CADASTRO EM CONTATOS NA LISTA AGENDADOS]
-          if (attendeeName && attendeeName !== 'Cliente') {
-            const agendadosListId = await getOrCreateAgendadosList(database, workspaceId);
-            const existsInContacts = allContacts.find(c => 
-              c.name.toLowerCase() === attendeeName.toLowerCase()
-            );
-            if (!existsInContacts) {
-              try {
+            // 1.3 [AUTO-CADASTRO NA AGENDA]: se o agendamento não estiver em calendar_events, cadastra automaticamente!
+            try {
+              const dateStr = startDate.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+              const timeStr = startDate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+              const existingLocal = await database.get(
+                'SELECT id, attendee_phone FROM calendar_events WHERE workspace_id = ? AND date = ? AND time = ?',
+                [workspaceId, dateStr, timeStr]
+              );
+              if (!existingLocal) {
                 await database.run(
-                  `INSERT INTO contacts (workspace_id, list_id, name, phone, status) VALUES (?, ?, ?, ?, 'Agendado')`,
-                  [workspaceId, agendadosListId, attendeeName, attendeePhone || '']
+                  `INSERT INTO calendar_events (workspace_id, title, date, time, type, attendee_name, attendee_phone)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                  [workspaceId, b.title, dateStr, timeStr, 'event-work', attendeeName, attendeePhone]
                 );
-                console.log(`👤 Participante cadastrado automaticamente na lista Agendados: ${attendeeName} (${attendeePhone})`);
-                allContacts.push({ name: attendeeName, phone: attendeePhone || '', list_id: agendadosListId, status: 'Agendado' });
-              } catch (cErr) {}
-            } else if (existsInContacts.list_id !== agendadosListId) {
-              await database.run('UPDATE contacts SET list_id = ?, status = ? WHERE id = ?', [agendadosListId, 'Agendado', existsInContacts.id]);
+                console.log(`📅 Agendamento Cal.com cadastrado automaticamente na agenda local: ${b.title} (${dateStr} às ${timeStr})`);
+              } else if (!existingLocal.attendee_phone && attendeePhone) {
+                await database.run(
+                  'UPDATE calendar_events SET attendee_phone = ?, attendee_name = ? WHERE id = ?',
+                  [attendeePhone, attendeeName, existingLocal.id]
+                );
+              }
+            } catch (syncErr) {
+              console.error('Erro ao auto-cadastrar na agenda local:', syncErr.message);
             }
+
+            // 1.4 [AUTO-CADASTRO EM CONTATOS NA LISTA AGENDADOS]
+            if (attendeeName && attendeeName !== 'Cliente') {
+              const agendadosListId = await getOrCreateAgendadosList(database, workspaceId);
+              const existsInContacts = allContacts.find(c =>
+                c.name.toLowerCase() === attendeeName.toLowerCase()
+              );
+              if (!existsInContacts) {
+                try {
+                  await database.run(
+                    `INSERT INTO contacts (workspace_id, list_id, name, phone, status) VALUES (?, ?, ?, ?, 'Agendado')`,
+                    [workspaceId, agendadosListId, attendeeName, attendeePhone || '']
+                  );
+                  console.log(`👤 Participante cadastrado automaticamente na lista Agendados: ${attendeeName} (${attendeePhone})`);
+                  allContacts.push({ name: attendeeName, phone: attendeePhone || '', list_id: agendadosListId, status: 'Agendado' });
+                } catch (cErr) { }
+              } else if (existsInContacts.list_id !== agendadosListId) {
+                await database.run('UPDATE contacts SET list_id = ?, status = ? WHERE id = ?', [agendadosListId, 'Agendado', existsInContacts.id]);
+              }
+            }
+
+            const logEntry = logMap.get(bookingKey);
+
+            bookings.push({
+              id: bookingKey,
+              calId: b.id,
+              source: 'cal.com',
+              title: b.title || 'Mentoria',
+              start: startDate,
+              end: new Date(b.end),
+              attendeeName: attendeeName,
+              attendeePhone: attendeePhone,
+              attendeeEmail: attendee.email || '',
+              meetingUrl: b.meetingUrl || b.location || '',
+              status: logEntry ? logEntry.status : null,
+              sentAt: logEntry ? logEntry.sent_at : null
+            });
           }
-
-          const logEntry = logMap.get(bookingKey);
-
-          bookings.push({
-            id: bookingKey,
-            calId: b.id,
-            source: 'cal.com',
-            title: b.title || 'Mentoria',
-            start: startDate,
-            end: new Date(b.end),
-            attendeeName: attendeeName,
-            attendeePhone: attendeePhone,
-            attendeeEmail: attendee.email || '',
-            meetingUrl: b.meetingUrl || b.location || '',
-            status: logEntry ? logEntry.status : null,
-            sentAt: logEntry ? logEntry.sent_at : null
-          });
         }
       }
+    } catch (err) {
+      console.error('Erro ao consultar Cal.com para confirmações:', err.message);
     }
-  } catch (err) {
-    console.error('Erro ao consultar Cal.com para confirmações:', err.message);
   }
-}
 
   // 2. Eventos locais em calendar_events
   try {
@@ -447,7 +447,7 @@ async function getUpcomingBookings(workspaceId = 1) {
       if (evt.date) {
         const timeStr = evt.time ? `${evt.time}:00` : '09:00:00';
         const eventDate = new Date(`${evt.date}T${timeStr}`);
-        
+
         let extractedName = evt.attendee_name || 'Cliente';
         if (extractedName === 'Cliente') {
           const nameMatch = evt.title.match(/Mentoria\s*-\s*([^(]+)/i);
@@ -463,8 +463,8 @@ async function getUpcomingBookings(workspaceId = 1) {
         }
 
         if (!localPhone && extractedName && extractedName !== 'Cliente') {
-          const matched = allContacts.find(c => 
-            c.name.toLowerCase().includes(extractedName.toLowerCase()) || 
+          const matched = allContacts.find(c =>
+            c.name.toLowerCase().includes(extractedName.toLowerCase()) ||
             extractedName.toLowerCase().includes(c.name.toLowerCase())
           );
           if (matched && matched.phone) {
@@ -473,7 +473,7 @@ async function getUpcomingBookings(workspaceId = 1) {
         }
 
         // Verifica se já temos esse agendamento vindo do Cal.com para não duplicar
-        const exists = bookings.some(b => 
+        const exists = bookings.some(b =>
           Math.abs(b.start.getTime() - eventDate.getTime()) < 5 * 60 * 1000 &&
           (b.attendeeName.toLowerCase().includes(extractedName.toLowerCase()) || extractedName.toLowerCase().includes(b.attendeeName.toLowerCase()))
         );
@@ -537,16 +537,37 @@ async function checkAndSend24hReminders(workspaceId = 1, options = {}) {
   let sentCount = 0;
   const results = [];
 
+  // Hora e data atuais no fuso horário de Brasília (America/Sao_Paulo)
+  const spFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hour12: false
+  });
+  const spParts = Object.fromEntries(spFormatter.formatToParts(now).map(p => [p.type, p.value]));
+  const nowHourSP = Number(spParts.hour === '24' ? 0 : spParts.hour);
+  const tomorrowDate = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const tomorrowDateStr = tomorrowDate.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+
   for (const b of bookings) {
     const bookingDate = b.start;
     const diffMs = bookingDate.getTime() - now.getTime();
     const diffHours = diffMs / (1000 * 60 * 60);
+    const bookingDateStr = bookingDate.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
-    const isTargetWindow = options.forceSendBookingId === b.id 
-      ? true 
-      : (options.withinHours ? (diffHours > 0 && diffHours <= options.withinHours) : (diffHours >= 20 && diffHours <= 28));
+    // Regra: avisar apenas no dia anterior, entre 09h e 18h (de 5 em 5 min)
+    const isDayBeforeBusinessWindow =
+      bookingDateStr === tomorrowDateStr &&
+      nowHourSP >= 9 &&
+      nowHourSP < 18;
 
-    console.log(`🔍 Booking [${b.id}] "${b.title}" para ${bookingDate.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} (em ${diffHours.toFixed(1)}h) - Na janela: ${isTargetWindow}`);
+    const isTargetWindow = options.forceSendBookingId === b.id
+      ? true
+      : (options.withinHours ? (diffHours > 0 && diffHours <= options.withinHours) : isDayBeforeBusinessWindow);
+
+    console.log(`🔍 Booking [${b.id}] "${b.title}" para ${bookingDate.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} (em ${diffHours.toFixed(1)}h | Hora SP: ${nowHourSP}h) - Na janela: ${isTargetWindow}`);
 
     if (!isTargetWindow && !options.forceSendBookingId) {
       continue;
@@ -565,7 +586,7 @@ async function checkAndSend24hReminders(workspaceId = 1, options = {}) {
 
     // Resolve telefone e JID do cliente
     let clientPhone = b.attendeePhone;
-    
+
     // Se o booking não tiver telefone, procura em contacts ou messages pelo nome
     if (!clientPhone) {
       const contact = await database.get(
