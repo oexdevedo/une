@@ -1,21 +1,70 @@
 // File: backend/kapso.js
+const crypto = require('crypto');
+const { WhatsAppClient } = require('@kapso/whatsapp-cloud-api');
 const db = require('./database');
 
+const KAPSO_API_BASE_URL = (process.env.KAPSO_API_BASE_URL || 'https://api.kapso.ai').replace(/\/+$/, '');
+const META_GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v24.0';
 const DEFAULT_KAPSO_API_KEY = process.env.KAPSO_API_KEY || '';
-const DEFAULT_KAPSO_PHONE_NUMBER_ID = process.env.KAPSO_PHONE_NUMBER_ID || '';
+const DEFAULT_KAPSO_PROJECT_ID = process.env.KAPSO_PROJECT_ID || 'c304d414-7020-434d-8428-31e146ef797d';
+const DEFAULT_KAPSO_CONFIG_ID = process.env.KAPSO_CONFIG_ID || 'd472b5c1-af21-44c3-8927-55e03005cdfd';
+const DEFAULT_KAPSO_PHONE_NUMBER_ID = process.env.KAPSO_PHONE_NUMBER_ID || '1433497993188296';
+const DEFAULT_KAPSO_WABA_ID = process.env.KAPSO_WABA_ID || '1150884580867044';
+const DEFAULT_KAPSO_DISPLAY_PHONE = process.env.KAPSO_DISPLAY_PHONE || '+1 202-908-1770';
+
+// Cache de idempotência para evitar processamento duplicado em retries de webhook
+const processedIdempotencyKeys = new Map();
+const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
+
+function rememberIdempotencyKey(key) {
+  if (!key) return false;
+  const now = Date.now();
+  for (const [k, ts] of processedIdempotencyKeys.entries()) {
+    if (now - ts > IDEMPOTENCY_TTL_MS) processedIdempotencyKeys.delete(k);
+  }
+  if (processedIdempotencyKeys.has(key)) return true;
+  processedIdempotencyKeys.set(key, now);
+  return false;
+}
+
+function createClient(apiKey = DEFAULT_KAPSO_API_KEY) {
+  if (!apiKey) {
+    throw new Error('KAPSO_API_KEY não configurada. Adicione uma chave da Kapso em Conexões ou no backend/.env.');
+  }
+  return new WhatsAppClient({
+    baseUrl: `${KAPSO_API_BASE_URL}/meta/whatsapp`,
+    kapsoApiKey: apiKey
+  });
+}
 
 async function ensureKapsoTable() {
   const database = await db.getDB();
   await database.exec(`
     CREATE TABLE IF NOT EXISTS kapso_configs (
       workspace_id INTEGER PRIMARY KEY,
-      api_key TEXT NOT NULL,
-      phone_number_id TEXT NOT NULL,
+      api_key TEXT NOT NULL DEFAULT '',
+      phone_number_id TEXT NOT NULL DEFAULT '',
+      business_account_id TEXT DEFAULT '',
+      config_id TEXT DEFAULT '',
       display_phone_number TEXT,
-      enabled INTEGER DEFAULT 1,
+      webhook_secret TEXT DEFAULT '',
+      enabled INTEGER DEFAULT 0,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  // Migração segura de colunas novas em bancos existentes
+  const cols = await database.all('PRAGMA table_info(kapso_configs)');
+  const colNames = new Set(cols.map(c => c.name));
+  if (!colNames.has('business_account_id')) {
+    await database.exec("ALTER TABLE kapso_configs ADD COLUMN business_account_id TEXT DEFAULT ''");
+  }
+  if (!colNames.has('config_id')) {
+    await database.exec("ALTER TABLE kapso_configs ADD COLUMN config_id TEXT DEFAULT ''");
+  }
+  if (!colNames.has('webhook_secret')) {
+    await database.exec("ALTER TABLE kapso_configs ADD COLUMN webhook_secret TEXT DEFAULT ''");
+  }
 }
 
 async function getKapsoConfig(workspaceId = 1) {
@@ -23,40 +72,87 @@ async function getKapsoConfig(workspaceId = 1) {
   const database = await db.getDB();
   let row = await database.get('SELECT * FROM kapso_configs WHERE workspace_id = ?', [workspaceId]);
   if (!row) {
-    // Seed isolado (inicia desativado até o usuário habilitar ou preencher credenciais)
     await database.run(
-      `INSERT OR IGNORE INTO kapso_configs (workspace_id, api_key, phone_number_id, display_phone_number, enabled)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO kapso_configs (
+         workspace_id, api_key, phone_number_id, business_account_id, config_id, display_phone_number, enabled
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [
         workspaceId,
         DEFAULT_KAPSO_API_KEY,
         DEFAULT_KAPSO_PHONE_NUMBER_ID,
-        null,
+        DEFAULT_KAPSO_WABA_ID,
+        DEFAULT_KAPSO_CONFIG_ID,
+        DEFAULT_KAPSO_DISPLAY_PHONE,
         (DEFAULT_KAPSO_API_KEY && DEFAULT_KAPSO_PHONE_NUMBER_ID) ? 1 : 0
       ]
     );
     row = await database.get('SELECT * FROM kapso_configs WHERE workspace_id = ?', [workspaceId]);
+  } else {
+    // Atualiza metadados de produção se ainda estiver apontando para o número Sandbox antigo ou vazio
+    const needsProdMigration =
+      !row.phone_number_id ||
+      row.phone_number_id === '597907523413541' ||
+      !row.business_account_id;
+    if (needsProdMigration) {
+      const nextPhoneId = (!row.phone_number_id || row.phone_number_id === '597907523413541')
+        ? DEFAULT_KAPSO_PHONE_NUMBER_ID
+        : row.phone_number_id;
+      const nextDisplay = (!row.display_phone_number || row.display_phone_number === '+56920403095')
+        ? DEFAULT_KAPSO_DISPLAY_PHONE
+        : row.display_phone_number;
+      await database.run(
+        `UPDATE kapso_configs
+         SET phone_number_id = ?,
+             business_account_id = COALESCE(NULLIF(business_account_id, ''), ?),
+             config_id = COALESCE(NULLIF(config_id, ''), ?),
+             display_phone_number = ?,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE workspace_id = ?`,
+        [nextPhoneId, DEFAULT_KAPSO_WABA_ID, DEFAULT_KAPSO_CONFIG_ID, nextDisplay, workspaceId]
+      );
+      row = await database.get('SELECT * FROM kapso_configs WHERE workspace_id = ?', [workspaceId]);
+    }
+  }
+
+  // Fallback para env var caso o banco esteja sem api_key mas .env tenha
+  if (row && !row.api_key && DEFAULT_KAPSO_API_KEY) {
+    row.api_key = DEFAULT_KAPSO_API_KEY;
   }
   return row;
 }
 
-async function saveKapsoConfig(workspaceId, { api_key, phone_number_id, display_phone_number, enabled }) {
+async function saveKapsoConfig(workspaceId, {
+  api_key,
+  phone_number_id,
+  business_account_id,
+  config_id,
+  display_phone_number,
+  webhook_secret,
+  enabled
+}) {
   await ensureKapsoTable();
   const database = await db.getDB();
   await database.run(
-    `INSERT INTO kapso_configs (workspace_id, api_key, phone_number_id, display_phone_number, enabled, updated_at)
-     VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    `INSERT INTO kapso_configs (
+       workspace_id, api_key, phone_number_id, business_account_id, config_id, display_phone_number, webhook_secret, enabled, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
      ON CONFLICT(workspace_id) DO UPDATE SET
        api_key = excluded.api_key,
        phone_number_id = excluded.phone_number_id,
-       display_phone_number = COALESCE(excluded.display_phone_number, kapso_configs.display_phone_number),
+       business_account_id = COALESCE(NULLIF(excluded.business_account_id, ''), kapso_configs.business_account_id),
+       config_id = COALESCE(NULLIF(excluded.config_id, ''), kapso_configs.config_id),
+       display_phone_number = COALESCE(NULLIF(excluded.display_phone_number, ''), kapso_configs.display_phone_number),
+       webhook_secret = COALESCE(NULLIF(excluded.webhook_secret, ''), kapso_configs.webhook_secret),
        enabled = excluded.enabled,
        updated_at = CURRENT_TIMESTAMP`,
     [
       workspaceId,
-      api_key || DEFAULT_KAPSO_API_KEY,
+      api_key !== undefined ? api_key : DEFAULT_KAPSO_API_KEY,
       phone_number_id || DEFAULT_KAPSO_PHONE_NUMBER_ID,
-      display_phone_number || null,
+      business_account_id || DEFAULT_KAPSO_WABA_ID,
+      config_id || DEFAULT_KAPSO_CONFIG_ID,
+      display_phone_number || DEFAULT_KAPSO_DISPLAY_PHONE,
+      webhook_secret || '',
       enabled ? 1 : 0
     ]
   );
@@ -64,81 +160,92 @@ async function saveKapsoConfig(workspaceId, { api_key, phone_number_id, display_
 }
 
 async function getPhoneNumbers(apiKey = DEFAULT_KAPSO_API_KEY) {
-  const res = await fetch('https://api.kapso.ai/platform/v1/whatsapp/phone_numbers', {
+  if (!apiKey) {
+    throw new Error('KAPSO_API_KEY não configurada.');
+  }
+  const res = await fetch(`${KAPSO_API_BASE_URL}/platform/v1/whatsapp/phone_numbers`, {
     method: 'GET',
-    headers: {
-      'X-API-Key': apiKey
-    }
+    headers: { 'X-API-Key': apiKey }
   });
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error || data.message || `Kapso API error (${res.status})`);
+    throw new Error(data?.error?.message || data?.error || data?.message || `Kapso API error (${res.status})`);
   }
   return data.data || [];
 }
 
-async function sendTextMessage(phoneNumberId, to, text, apiKey = DEFAULT_KAPSO_API_KEY) {
-  // Normaliza número (apenas dígitos, sem @s.whatsapp.net)
-  const cleanTo = String(to || '').split('@')[0].replace(/\D/g, '');
-  if (!cleanTo) {
+function normalizeRecipient(to) {
+  const clean = String(to || '').split('@')[0].replace(/\D/g, '');
+  if (!clean) {
     throw new Error('Número de destino inválido para envio via Kapso');
   }
-
-  const res = await fetch(`https://api.kapso.ai/meta/whatsapp/v24.0/${phoneNumberId}/messages`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': apiKey
-    },
-    body: JSON.stringify({
-      messaging_product: 'whatsapp',
-      recipient_type: 'individual',
-      to: cleanTo,
-      type: 'text',
-      text: {
-        body: String(text || '')
-      }
-    })
-  });
-
-  const data = await res.json();
-  if (!res.ok) {
-    const errMsg = data?.error?.message || data?.message || `Erro Kapso (${res.status})`;
-    throw new Error(errMsg);
-  }
-  return data;
+  return clean;
 }
 
-async function sendTemplateMessage(phoneNumberId, to, templateName, languageCode = 'pt_BR', components = [], apiKey = DEFAULT_KAPSO_API_KEY) {
-  const cleanTo = String(to || '').split('@')[0].replace(/\D/g, '');
-  if (!cleanTo) {
-    throw new Error('Número de destino inválido para envio de template via Kapso');
-  }
-
-  const res = await fetch(`https://api.kapso.ai/meta/whatsapp/v24.0/${phoneNumberId}/messages`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': apiKey
-    },
-    body: JSON.stringify({
-      messaging_product: 'whatsapp',
-      to: cleanTo,
-      type: 'template',
-      template: {
-        name: templateName,
-        language: { code: languageCode },
-        ...(components && components.length > 0 ? { components } : {})
-      }
-    })
+async function sendTextMessage(phoneNumberId, to, text, apiKey = DEFAULT_KAPSO_API_KEY) {
+  const client = createClient(apiKey);
+  const cleanTo = normalizeRecipient(to);
+  return client.messages.sendText({
+    phoneNumberId: String(phoneNumberId),
+    to: cleanTo,
+    body: String(text || '')
   });
+}
 
+async function sendTemplateMessage(
+  phoneNumberId,
+  to,
+  templateName,
+  languageCode = 'pt_BR',
+  components = [],
+  apiKey = DEFAULT_KAPSO_API_KEY
+) {
+  const client = createClient(apiKey);
+  const cleanTo = normalizeRecipient(to);
+  return client.messages.sendTemplate({
+    phoneNumberId: String(phoneNumberId),
+    to: cleanTo,
+    template: {
+      name: templateName,
+      language: { code: languageCode },
+      ...(Array.isArray(components) && components.length > 0 ? { components } : {})
+    }
+  });
+}
+
+async function sendInteractiveButtons(phoneNumberId, to, bodyText, buttons = [], apiKey = DEFAULT_KAPSO_API_KEY) {
+  const client = createClient(apiKey);
+  const cleanTo = normalizeRecipient(to);
+  return client.messages.sendInteractiveButtons({
+    phoneNumberId: String(phoneNumberId),
+    to: cleanTo,
+    bodyText: String(bodyText || ''),
+    buttons
+  });
+}
+
+async function listTemplates(workspaceId = 1) {
+  const cfg = await getKapsoConfig(workspaceId);
+  if (!cfg?.api_key) throw new Error('KAPSO_API_KEY não configurada.');
+  const wabaId = cfg.business_account_id || DEFAULT_KAPSO_WABA_ID;
+  const res = await fetch(`${KAPSO_API_BASE_URL}/meta/whatsapp/${META_GRAPH_VERSION}/${wabaId}/message_templates?limit=50`, {
+    method: 'GET',
+    headers: { 'X-API-Key': cfg.api_key }
+  });
   const data = await res.json();
   if (!res.ok) {
-    const errMsg = data?.error?.message || data?.message || `Erro Kapso Template (${res.status})`;
-    throw new Error(errMsg);
+    throw new Error(data?.error?.message || data?.message || `Erro ao listar templates (${res.status})`);
   }
-  return data;
+  return data.data || [];
+}
+
+async function listConversations(workspaceId = 1, limit = 20) {
+  const cfg = await getKapsoConfig(workspaceId);
+  const client = createClient(cfg?.api_key);
+  return client.conversations.list({
+    phoneNumberId: String(cfg.phone_number_id || DEFAULT_KAPSO_PHONE_NUMBER_ID),
+    limit
+  });
 }
 
 async function getStatus(workspaceId = 1) {
@@ -148,9 +255,38 @@ async function getStatus(workspaceId = 1) {
     connected: isConnected,
     status: isConnected ? 'connected' : 'disconnected',
     enabled: Boolean(cfg?.enabled),
-    phone_number_id: cfg?.phone_number_id || '',
-    display_phone_number: cfg?.display_phone_number || ''
+    has_api_key: Boolean(cfg?.api_key),
+    project_id: DEFAULT_KAPSO_PROJECT_ID,
+    config_id: cfg?.config_id || DEFAULT_KAPSO_CONFIG_ID,
+    phone_number_id: cfg?.phone_number_id || DEFAULT_KAPSO_PHONE_NUMBER_ID,
+    business_account_id: cfg?.business_account_id || DEFAULT_KAPSO_WABA_ID,
+    display_phone_number: cfg?.display_phone_number || DEFAULT_KAPSO_DISPLAY_PHONE
   };
+}
+
+async function saveKapsoMessageToDB(workspaceId, { id, phone, fromMe, text, type = 'text', timestamp, pushName }) {
+  try {
+    const database = await db.getDB();
+    const cleanPhone = String(phone || '').replace(/\D/g, '');
+    if (!cleanPhone) return;
+    await database.run(
+      `INSERT OR REPLACE INTO messages (id, workspace_id, remote_jid, from_me, text, type, file_url, timestamp, push_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id || `kapso_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        workspaceId,
+        `${cleanPhone}@kapso`,
+        fromMe ? 1 : 0,
+        String(text || ''),
+        type,
+        null,
+        Number(timestamp) || Math.floor(Date.now() / 1000),
+        pushName || cleanPhone
+      ]
+    );
+  } catch (err) {
+    console.warn('[Kapso] Erro ao salvar mensagem no histórico SQLite:', err.message);
+  }
 }
 
 async function sendMessage(workspaceId, to, text, options = {}) {
@@ -160,7 +296,7 @@ async function sendMessage(workspaceId, to, text, options = {}) {
 
   const cfg = await getKapsoConfig(workspaceId);
   if (!cfg || !cfg.enabled || !cfg.api_key || !cfg.phone_number_id) {
-    throw new Error('Kapso (WhatsApp Oficial) não está ativo ou configurado. Configure na aba Conexões.');
+    throw new Error('Kapso (WhatsApp Oficial) não está ativo ou sem API Key configurada. Configure na aba Conexões.');
   }
 
   let result;
@@ -173,11 +309,24 @@ async function sendMessage(workspaceId, to, text, options = {}) {
       options.components || [],
       cfg.api_key
     );
+  } else if (Array.isArray(options.buttons) && options.buttons.length > 0) {
+    result = await sendInteractiveButtons(cfg.phone_number_id, to, text, options.buttons, cfg.api_key);
   } else {
     result = await sendTextMessage(cfg.phone_number_id, to, text, cfg.api_key);
   }
 
   const msgId = result?.messages?.[0]?.id || `kapso_${Date.now()}`;
+  const cleanTo = normalizeRecipient(to);
+  await saveKapsoMessageToDB(workspaceId, {
+    id: msgId,
+    phone: cleanTo,
+    fromMe: true,
+    text: options.templateName ? `[Template: ${options.templateName}] ${text || ''}`.trim() : text,
+    type: options.templateName ? 'template' : 'text',
+    timestamp: Math.floor(Date.now() / 1000),
+    pushName: options.contactName || cleanTo
+  });
+
   return {
     success: true,
     provider: 'kapso',
@@ -188,15 +337,130 @@ async function sendMessage(workspaceId, to, text, options = {}) {
   };
 }
 
+/**
+ * Verificação criptográfica oficial do webhook Kapso:
+ * Header: X-Webhook-Signature = HMAC-SHA256(webhook_secret_key, raw_request_body) em hex (64 chars)
+ */
+function verifyWebhookSignature(rawBody, signatureHeader, secret) {
+  if (!secret) return { ok: true, reason: 'no_secret_configured' };
+  const sig = String(signatureHeader || '').trim().replace(/^sha256=/i, '');
+  if (!/^[a-f0-9]{64}$/i.test(sig)) {
+    return { ok: false, reason: 'invalid_signature_format' };
+  }
+  const payloadBuf = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody || ''), 'utf8');
+  const expectedHex = crypto.createHmac('sha256', secret).update(payloadBuf).digest('hex');
+  const sigBuf = Buffer.from(sig.toLowerCase(), 'hex');
+  const expBuf = Buffer.from(expectedHex, 'hex');
+  if (sigBuf.length !== expBuf.length) {
+    return { ok: false, reason: 'length_mismatch' };
+  }
+  const matches = crypto.timingSafeEqual(sigBuf, expBuf);
+  return { ok: matches, reason: matches ? 'verified' : 'signature_mismatch' };
+}
+
+function extractTextFromMessage(msg) {
+  if (!msg || typeof msg !== 'object') return '';
+  if (typeof msg.text === 'string') return msg.text;
+  if (msg.text?.body) return msg.text.body;
+  if (msg.button?.text) return msg.button.text;
+  if (msg.interactive?.button_reply?.title) return msg.interactive.button_reply.title;
+  if (msg.interactive?.list_reply?.title) return msg.interactive.list_reply.title;
+  if (msg.caption) return msg.caption;
+  if (msg.image?.caption) return msg.image.caption;
+  if (msg.document?.caption) return msg.document.caption;
+  return `[${msg.type || 'mensagem'}]`;
+}
+
+async function processWebhookEvent({ rawBody, body, headers = {}, workspaceId = 1 }) {
+  const cfg = await getKapsoConfig(workspaceId);
+  const secret = process.env.KAPSO_WEBHOOK_SECRET || cfg?.webhook_secret || '';
+  const signatureHeader = headers['x-webhook-signature'] || headers['x-hub-signature-256'] || '';
+
+  const verification = verifyWebhookSignature(rawBody, signatureHeader, secret);
+  if (!verification.ok) {
+    return { status: 401, error: `Assinatura de webhook inválida (${verification.reason})` };
+  }
+
+  const idempotencyKey = headers['x-idempotency-key'];
+  if (idempotencyKey && rememberIdempotencyKey(idempotencyKey)) {
+    return { status: 200, duplicate: true, processed: 0 };
+  }
+
+  const eventType = headers['x-webhook-event'] || body?.event || '';
+  let processed = 0;
+
+  // 1) Formato Kapso v2 (batch ou evento único)
+  const items = Array.isArray(body?.data) ? body.data : (body?.message ? [body] : []);
+  for (const item of items) {
+    const msg = item?.message;
+    if (!msg) continue;
+    const isInbound =
+      eventType === 'whatsapp.message.received' ||
+      msg?.kapso?.direction === 'inbound' ||
+      (!msg.from_me && msg.from && msg.from !== cfg?.display_phone_number?.replace(/\D/g, ''));
+    const phone = isInbound ? (msg.from || item?.conversation?.phone_number) : (msg.to || item?.conversation?.phone_number);
+    if (phone) {
+      await saveKapsoMessageToDB(workspaceId, {
+        id: msg.id,
+        phone,
+        fromMe: !isInbound,
+        text: extractTextFromMessage(msg),
+        type: msg.type || 'text',
+        timestamp: Number(msg.timestamp) || Math.floor(Date.now() / 1000),
+        pushName: item?.conversation?.contact_name || item?.contact?.profile?.name || phone
+      });
+      processed++;
+    }
+  }
+
+  // 2) Formato Meta bruto (kind: 'meta' -> entry[].changes[].value.messages[])
+  if (Array.isArray(body?.entry)) {
+    for (const entry of body.entry) {
+      for (const change of (entry.changes || [])) {
+        const val = change?.value || {};
+        const contactsMap = {};
+        for (const c of (val.contacts || [])) {
+          if (c.wa_id) contactsMap[c.wa_id] = c.profile?.name || c.wa_id;
+        }
+        for (const msg of (val.messages || [])) {
+          await saveKapsoMessageToDB(workspaceId, {
+            id: msg.id,
+            phone: msg.from,
+            fromMe: false,
+            text: extractTextFromMessage(msg),
+            type: msg.type || 'text',
+            timestamp: Number(msg.timestamp) || Math.floor(Date.now() / 1000),
+            pushName: contactsMap[msg.from] || msg.from
+          });
+          processed++;
+        }
+      }
+    }
+  }
+
+  return { status: 200, received: true, event: eventType || 'meta', processed };
+}
+
 module.exports = {
+  KAPSO_API_BASE_URL,
+  META_GRAPH_VERSION,
   DEFAULT_KAPSO_API_KEY,
+  DEFAULT_KAPSO_PROJECT_ID,
+  DEFAULT_KAPSO_CONFIG_ID,
   DEFAULT_KAPSO_PHONE_NUMBER_ID,
+  DEFAULT_KAPSO_WABA_ID,
+  DEFAULT_KAPSO_DISPLAY_PHONE,
   ensureKapsoTable,
   getKapsoConfig,
   saveKapsoConfig,
   getStatus,
   getPhoneNumbers,
+  listTemplates,
+  listConversations,
   sendTextMessage,
   sendTemplateMessage,
-  sendMessage
+  sendInteractiveButtons,
+  sendMessage,
+  verifyWebhookSignature,
+  processWebhookEvent
 };

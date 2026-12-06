@@ -175,7 +175,12 @@ const authLimiter = rateLimit({
   message: { success: false, error: 'Muitas tentativas de login ou cadastro. Aguarde 15 minutos.' }
 });
 
-app.use(express.json({ limit: '50mb' }));
+app.use(express.json({
+  limit: '50mb',
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // Servir arquivos de uploads com proteção nosniff (SEC-09)
@@ -194,8 +199,8 @@ app.use('/api/auth/forgot-password', authLimiter);
 // Gateway de Autenticação Geral para /api (SEC-01)
 // Libera apenas rotas públicas essenciais; exige JWT nas demais.
 app.use('/api', (req, res, next) => {
-  const publicPaths = ['/health', '/auth/login', '/auth/register', '/auth/forgot-password'];
-  if (publicPaths.includes(req.path) || req.path.startsWith('/users/check-username/') || req.path.startsWith('/avatar/')) {
+  const publicPaths = ['/health', '/auth/login', '/auth/register', '/auth/forgot-password', '/webhooks/kapso'];
+  if (publicPaths.includes(req.path) || req.path.startsWith('/users/check-username/') || req.path.startsWith('/avatar/') || req.path.startsWith('/public/')) {
     return next();
   }
   return requireAuth(req, res, next);
@@ -3985,10 +3990,12 @@ app.get('/api/connections/kapso', async (req, res) => {
     const config = await kapso.getKapsoConfig(workspaceId);
     let phoneNumbers = [];
     let apiError = null;
-    try {
-      phoneNumbers = await kapso.getPhoneNumbers(config.api_key);
-    } catch (e) {
-      apiError = e.message;
+    if (config.api_key) {
+      try {
+        phoneNumbers = await kapso.getPhoneNumbers(config.api_key);
+      } catch (e) {
+        apiError = e.message;
+      }
     }
     res.json({
       success: true,
@@ -3996,8 +4003,12 @@ app.get('/api/connections/kapso', async (req, res) => {
         workspace_id: config.workspace_id,
         api_key: config.api_key ? `${config.api_key.slice(0, 6)}...${config.api_key.slice(-4)}` : '',
         has_api_key: Boolean(config.api_key),
+        project_id: kapso.DEFAULT_KAPSO_PROJECT_ID,
+        config_id: config.config_id || kapso.DEFAULT_KAPSO_CONFIG_ID,
         phone_number_id: config.phone_number_id,
+        business_account_id: config.business_account_id || kapso.DEFAULT_KAPSO_WABA_ID,
         display_phone_number: config.display_phone_number,
+        has_webhook_secret: Boolean(process.env.KAPSO_WEBHOOK_SECRET || config.webhook_secret),
         enabled: Boolean(config.enabled)
       },
       phone_numbers: phoneNumbers,
@@ -4014,16 +4025,63 @@ app.post('/api/connections/kapso', async (req, res) => {
     const workspaceId = getEffectiveWorkspaceId(req);
     const kapso = require('./kapso');
     const current = await kapso.getKapsoConfig(workspaceId);
-    const { api_key, phone_number_id, display_phone_number, enabled } = req.body;
+    const {
+      api_key,
+      phone_number_id,
+      business_account_id,
+      config_id,
+      display_phone_number,
+      webhook_secret,
+      enabled
+    } = req.body;
     const updated = await kapso.saveKapsoConfig(workspaceId, {
-      api_key: api_key && !api_key.includes('...') ? api_key : current.api_key,
+      api_key: api_key && !api_key.includes('...') ? api_key.trim() : current.api_key,
       phone_number_id: phone_number_id || current.phone_number_id,
+      business_account_id: business_account_id || current.business_account_id,
+      config_id: config_id || current.config_id,
       display_phone_number: display_phone_number || current.display_phone_number,
+      webhook_secret: webhook_secret && !webhook_secret.includes('...') ? webhook_secret.trim() : current.webhook_secret,
       enabled: enabled !== undefined ? enabled : Boolean(current.enabled)
     });
-    res.json({ success: true, config: updated });
+    res.json({
+      success: true,
+      config: {
+        workspace_id: updated.workspace_id,
+        has_api_key: Boolean(updated.api_key),
+        phone_number_id: updated.phone_number_id,
+        business_account_id: updated.business_account_id,
+        config_id: updated.config_id,
+        display_phone_number: updated.display_phone_number,
+        enabled: Boolean(updated.enabled)
+      }
+    });
   } catch (err) {
     console.error('Erro ao salvar config Kapso:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/connections/kapso/templates', async (req, res) => {
+  try {
+    const workspaceId = getEffectiveWorkspaceId(req);
+    const kapso = require('./kapso');
+    const templates = await kapso.listTemplates(workspaceId);
+    res.json({ success: true, templates });
+  } catch (err) {
+    console.error('Erro ao listar templates Kapso:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/connections/kapso/conversations', async (req, res) => {
+  try {
+    const workspaceId = getEffectiveWorkspaceId(req);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+    const kapso = require('./kapso');
+    const conversations = await kapso.listConversations(workspaceId, limit);
+    res.json({ success: true, conversations });
+  } catch (err) {
+    console.error('Erro ao listar conversas Kapso:', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -4031,13 +4089,15 @@ app.post('/api/connections/kapso', async (req, res) => {
 app.post('/api/connections/kapso/test', async (req, res) => {
   try {
     const workspaceId = getEffectiveWorkspaceId(req);
-    const { to, message } = req.body;
-    if (!to || !message) {
-      return res.status(400).json({ success: false, error: 'Informe o número (to) e a mensagem (message).' });
+    const { to, message, template_name, language_code } = req.body;
+    if (!to || (!message && !template_name)) {
+      return res.status(400).json({ success: false, error: 'Informe o número (to) e a mensagem (message) ou template_name.' });
     }
     const kapso = require('./kapso');
     const config = await kapso.getKapsoConfig(workspaceId);
-    const result = await kapso.sendTextMessage(config.phone_number_id, to, message, config.api_key);
+    const result = template_name
+      ? await kapso.sendTemplateMessage(config.phone_number_id, to, template_name, language_code || 'pt_BR', [], config.api_key)
+      : await kapso.sendTextMessage(config.phone_number_id, to, message, config.api_key);
     res.json({ success: true, result });
   } catch (err) {
     console.error('Erro ao testar envio Kapso:', err);
@@ -4048,7 +4108,7 @@ app.post('/api/connections/kapso/test', async (req, res) => {
 app.post('/api/connections/kapso/send', async (req, res) => {
   try {
     const workspaceId = getEffectiveWorkspaceId(req);
-    const { to, text, template_name, language_code, components } = req.body;
+    const { to, text, template_name, language_code, components, buttons, contact_name } = req.body;
     if (!to || (!text && !template_name)) {
       return res.status(400).json({ success: false, error: 'Informe o número (to) e o texto (text) ou template_name.' });
     }
@@ -4056,7 +4116,9 @@ app.post('/api/connections/kapso/send', async (req, res) => {
     const result = await kapso.sendMessage(workspaceId, to, text, {
       templateName: template_name,
       languageCode: language_code,
-      components
+      components,
+      buttons,
+      contactName: contact_name
     });
     res.json({ success: true, result });
   } catch (err) {
@@ -4065,20 +4127,34 @@ app.post('/api/connections/kapso/send', async (req, res) => {
   }
 });
 
+// Verificação de desafio GET (caso Meta/Kapso faça handshake)
+app.get('/api/webhooks/kapso', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  const expectedToken = process.env.KAPSO_WEBHOOK_VERIFY_TOKEN || process.env.KAPSO_WEBHOOK_SECRET || '';
+  if (mode === 'subscribe' && (!expectedToken || token === expectedToken)) {
+    return res.status(200).send(String(challenge || 'ok'));
+  }
+  return res.status(200).json({ status: 'ok', endpoint: '/api/webhooks/kapso' });
+});
+
 app.post('/api/webhooks/kapso', async (req, res) => {
   try {
-    const webhookSecret = process.env.KAPSO_WEBHOOK_SECRET;
-    if (webhookSecret) {
-      const crypto = require('crypto');
-      const signature = req.headers['x-hub-signature-256'] || req.headers['x-kapso-signature'] || '';
-      const expected = 'sha256=' + crypto.createHmac('sha256', webhookSecret).update(JSON.stringify(req.body || {})).digest('hex');
-      if (!signature || signature !== expected) {
-        return res.status(401).json({ error: 'Assinatura de webhook inválida' });
-      }
+    const kapso = require('./kapso');
+    const workspaceId = Number(req.query.workspace_id) || 1;
+    const outcome = await kapso.processWebhookEvent({
+      rawBody: req.rawBody || Buffer.from(JSON.stringify(req.body || {}), 'utf8'),
+      body: req.body,
+      headers: req.headers,
+      workspaceId
+    });
+    if (outcome.status !== 200) {
+      return res.status(outcome.status).json({ error: outcome.error });
     }
-    console.log('[Kapso Webhook] Evento recebido:', JSON.stringify(req.body).slice(0, 500));
-    res.status(200).json({ received: true });
+    res.status(200).json(outcome);
   } catch (err) {
+    console.error('[Kapso Webhook] Erro ao processar evento:', err);
     res.status(500).json({ error: err.message });
   }
 });

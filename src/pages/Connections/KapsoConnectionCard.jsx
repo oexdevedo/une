@@ -7,14 +7,19 @@ export default function KapsoConnectionCard() {
   const [testing, setTesting] = useState(false);
 
   const [apiKey, setApiKey] = useState('');
-  const [phoneNumberId, setPhoneNumberId] = useState('');
-  const [displayPhone, setDisplayPhone] = useState('');
-  const [enabled, setEnabled] = useState(true);
+  const [hasApiKey, setHasApiKey] = useState(false);
+  const [phoneNumberId, setPhoneNumberId] = useState('1433497993188296');
+  const [wabaId, setWabaId] = useState('1150884580867044');
+  const [configId, setConfigId] = useState('d472b5c1-af21-44c3-8927-55e03005cdfd');
+  const [displayPhone, setDisplayPhone] = useState('+1 202-908-1770');
+  const [webhookSecret, setWebhookSecret] = useState('');
+  const [hasWebhookSecret, setHasWebhookSecret] = useState(false);
+  const [enabled, setEnabled] = useState(false);
   const [phoneNumbers, setPhoneNumbers] = useState([]);
   const [apiError, setApiError] = useState(null);
 
   const [testTo, setTestTo] = useState('');
-  const [testMsg, setTestMsg] = useState('Olá! Teste de envio via API Oficial Kapso.');
+  const [testMsg, setTestMsg] = useState('Olá! Teste de envio via API Oficial Kapso (Unne).');
   const [feedback, setFeedback] = useState(null);
 
   const loadKapso = async () => {
@@ -28,8 +33,12 @@ export default function KapsoConnectionCard() {
       const data = await res.json();
       if (data.success && data.config) {
         setApiKey(data.config.api_key || '');
-        setPhoneNumberId(data.config.phone_number_id || '');
-        setDisplayPhone(data.config.display_phone_number || '');
+        setHasApiKey(Boolean(data.config.has_api_key));
+        setPhoneNumberId(data.config.phone_number_id || '1433497993188296');
+        setWabaId(data.config.business_account_id || '1150884580867044');
+        setConfigId(data.config.config_id || 'd472b5c1-af21-44c3-8927-55e03005cdfd');
+        setDisplayPhone(data.config.display_phone_number || '+1 202-908-1770');
+        setHasWebhookSecret(Boolean(data.config.has_webhook_secret));
         setEnabled(Boolean(data.config.enabled));
         setPhoneNumbers(data.phone_numbers || []);
         if (data.api_error) setApiError(data.api_error);
@@ -61,12 +70,16 @@ export default function KapsoConnectionCard() {
         body: JSON.stringify({
           api_key: apiKey,
           phone_number_id: phoneNumberId,
+          business_account_id: selectedPhone?.business_account_id || wabaId,
+          config_id: selectedPhone?.internal_id || configId,
           display_phone_number: selectedPhone?.display_phone_number || displayPhone,
+          ...(webhookSecret.trim() ? { webhook_secret: webhookSecret.trim() } : {}),
           enabled
         })
       });
       const data = await res.json();
       if (data.success) {
+        setWebhookSecret('');
         setFeedback({ type: 'success', text: 'Configuração do Kapso salva com sucesso!' });
         loadKapso();
       } else {
@@ -109,6 +122,8 @@ export default function KapsoConnectionCard() {
     }
   };
 
+  const isActive = enabled && hasApiKey && Boolean(phoneNumberId);
+
   return (
     <div className="connection-card" style={{ border: '1px solid #e2e8f0', borderRadius: '16px', padding: '22px', background: '#fff', marginTop: '20px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
@@ -126,17 +141,42 @@ export default function KapsoConnectionCard() {
           borderRadius: '999px',
           fontSize: '0.78rem',
           fontWeight: 700,
-          background: enabled ? '#dcfce7' : '#f1f5f9',
-          color: enabled ? '#15803d' : '#64748b'
+          background: isActive ? '#dcfce7' : '#fef3c7',
+          color: isActive ? '#15803d' : '#92400e'
         }}>
-          {enabled ? 'Ativo (Canal Isolado)' : 'Desativado'}
+          {isActive ? `Ativo (${displayPhone})` : (!hasApiKey ? 'Aguardando API Key' : 'Desativado')}
         </span>
+      </div>
+
+      {/* Resumo da conta conectada no projeto Unne */}
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+        gap: '10px',
+        padding: '12px 14px',
+        borderRadius: '10px',
+        background: '#f8fafc',
+        border: '1px solid #e2e8f0',
+        marginBottom: '14px',
+        fontSize: '0.78rem',
+        color: '#334155'
+      }}>
+        <div><strong>Número Conectado:</strong><br />{displayPhone}</div>
+        <div><strong>Phone Number ID:</strong><br /><code>{phoneNumberId}</code></div>
+        <div><strong>WABA ID:</strong><br /><code>{wabaId}</code></div>
+        <div><strong>Webhook Endpoint:</strong><br /><code>/api/webhooks/kapso</code> {hasWebhookSecret ? '🔒' : ''}</div>
       </div>
 
       {loading ? (
         <p style={{ fontSize: '0.86rem', color: '#64748b' }}>Carregando configuração do Kapso...</p>
       ) : (
         <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {!hasApiKey && (
+            <div style={{ padding: '10px 12px', borderRadius: '8px', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', fontSize: '0.82rem' }}>
+              🔑 Crie uma nova API Key no painel da Kapso (<strong>Integrations &gt; API Keys</strong>) e cole abaixo (ou em <code>KAPSO_API_KEY</code> no <code>backend/.env</code>) para ativar envios.
+            </div>
+          )}
+
           {apiError && (
             <div style={{ padding: '10px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', fontSize: '0.82rem' }}>
               ⚠️ {apiError}
@@ -162,10 +202,10 @@ export default function KapsoConnectionCard() {
                 Kapso API Key (X-API-Key):
               </label>
               <input
-                type="text"
+                type="password"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder="Cole sua chave da Kapso..."
+                placeholder="Cole a nova chave da Kapso..."
                 style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.86rem' }}
               />
             </div>
@@ -182,7 +222,7 @@ export default function KapsoConnectionCard() {
                 >
                   {phoneNumbers.map(p => (
                     <option key={p.phone_number_id} value={p.phone_number_id}>
-                      {p.display_name || p.name} ({p.display_phone_number}) — {p.phone_number_id}
+                      {p.display_name || p.name} ({p.display_phone_number}) — {p.kind || 'prod'}
                     </option>
                   ))}
                 </select>
@@ -191,10 +231,23 @@ export default function KapsoConnectionCard() {
                   type="text"
                   value={phoneNumberId}
                   onChange={(e) => setPhoneNumberId(e.target.value)}
-                  placeholder="Ex: 597907523413541"
+                  placeholder="Ex: 1433497993188296"
                   style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.86rem' }}
                 />
               )}
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+                Webhook Secret (opcional — já salvo no .env):
+              </label>
+              <input
+                type="password"
+                value={webhookSecret}
+                onChange={(e) => setWebhookSecret(e.target.value)}
+                placeholder={hasWebhookSecret ? '•••••••• (configurado)' : 'Cole o secret_key do webhook...'}
+                style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.86rem' }}
+              />
             </div>
           </div>
 
@@ -233,7 +286,7 @@ export default function KapsoConnectionCard() {
               type="text"
               value={testTo}
               onChange={(e) => setTestTo(e.target.value)}
-              placeholder="Número teste (ex: 5511999999999)"
+              placeholder="Número teste (ex: 5561999999999)"
               style={{ flex: '1 1 180px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.84rem' }}
             />
             <input
@@ -246,7 +299,7 @@ export default function KapsoConnectionCard() {
             <button
               type="button"
               onClick={handleTest}
-              disabled={testing}
+              disabled={testing || !hasApiKey}
               style={{
                 padding: '8px 16px',
                 borderRadius: '8px',
@@ -255,7 +308,8 @@ export default function KapsoConnectionCard() {
                 color: '#0f172a',
                 fontWeight: 600,
                 fontSize: '0.84rem',
-                cursor: 'pointer'
+                cursor: hasApiKey ? 'pointer' : 'not-allowed',
+                opacity: hasApiKey ? 1 : 0.6
               }}
             >
               {testing ? 'Enviando...' : 'Testar Envio'}
