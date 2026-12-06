@@ -26,6 +26,8 @@ export default function Chat() {
   const [waContacts, setWaContacts] = useState([]);
   const [activeContactId, setActiveContactId] = useState(null);
   const [activePlatform, setActivePlatform] = useState('whatsapp');
+  const [kapsoInfo, setKapsoInfo] = useState(null);
+  const [newKapsoPhone, setNewKapsoPhone] = useState('');
   const [inputValue, setInputValue] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const fileInputRef = useRef(null);
@@ -53,6 +55,16 @@ export default function Chat() {
         setAgentsList([{ id: 'none', name: 'Nenhum Agente (Manual)' }, ...(Array.isArray(data) ? data : [])]);
       })
       .catch(err => console.error('Error fetching agents:', err));
+
+    // Status da conta Kapso (Negócios - API Oficial)
+    fetch(`/api/connections/kapso?workspace_id=${workspaceId}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data?.success && data?.config) {
+          setKapsoInfo(data.config);
+        }
+      })
+      .catch(() => {});
 
     // 2. Automações
     fetch(`/api/automations?workspace_id=${workspaceId}`)
@@ -242,15 +254,26 @@ export default function Chat() {
     setShowEmojiPicker(false);
 
     try {
-      await fetch('/api/messages/send', {
+      const targetChannel = (activePlatform === 'kapso' || activeContactId.endsWith('@kapso'))
+        ? 'kapso'
+        : (activePlatform === 'telegram' || activeContactId.endsWith('@telegram'))
+          ? 'telegram'
+          : 'whatsapp';
+
+      const res = await fetch('/api/messages/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspace_id: workspaceId,
           to: activeContactId,
-          text: textToSend
+          text: textToSend,
+          channel: targetChannel
         })
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert(errData.error || 'Erro ao enviar mensagem.');
+      }
       // A mensagem será retornada pelo polling do useEffect, então não precisamos atualizar o state local.
       // Se quisermos, poderíamos usar um state local de loading ou optimistic UI,
       // mas o useEffect já puxa o histórico que agora inclui as msg enviadas (fromMe: true).
@@ -400,7 +423,17 @@ export default function Chat() {
     return () => clearInterval(interval);
   }, [workspaceId]);
 
-  const activeContact = waContacts.find(c => c.id === activeContactId);
+  const activeContact = waContacts.find(c => c.id === activeContactId) || (
+    activeContactId && activeContactId.endsWith('@kapso')
+      ? {
+          id: activeContactId,
+          name: activeContactId.split('@')[0],
+          avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${activeContactId.split('@')[0]}`,
+          fallbackAvatar: `https://api.dicebear.com/7.x/initials/svg?seed=${activeContactId.split('@')[0]}`,
+          messages: []
+        }
+      : null
+  );
   const displayMessages = activeContact 
     ? [...activeContact.messages, ...localMessages.filter(m => m.contactId === activeContactId)]
     : [];
@@ -439,12 +472,13 @@ export default function Chat() {
             onClick={() => { setActivePlatform('whatsapp'); setActiveContactId(null); }}
             style={{ 
               flex: 1, 
-              padding: '12px', 
+              padding: '12px 6px', 
               background: 'transparent', 
               border: 'none', 
               color: activePlatform === 'whatsapp' ? '#F59E0B' : '#A1A1AA', 
               borderBottom: activePlatform === 'whatsapp' ? '2px solid #F59E0B' : '2px solid transparent', 
               fontWeight: 600, 
+              fontSize: '0.84rem',
               cursor: 'pointer',
               transition: 'all 0.2s'
             }}
@@ -452,16 +486,36 @@ export default function Chat() {
             WhatsApp
           </button>
           <button 
+            className={`chat-tab-btn ${activePlatform === 'kapso' ? 'active' : ''}`}
+            onClick={() => { setActivePlatform('kapso'); setActiveContactId(null); }}
+            style={{ 
+              flex: 1, 
+              padding: '12px 6px', 
+              background: 'transparent', 
+              border: 'none', 
+              color: activePlatform === 'kapso' ? '#10B981' : '#A1A1AA', 
+              borderBottom: activePlatform === 'kapso' ? '2px solid #10B981' : '2px solid transparent', 
+              fontWeight: 600, 
+              fontSize: '0.84rem',
+              cursor: 'pointer',
+              transition: 'all 0.2s'
+            }}
+            title="WhatsApp Oficial conectado à conta Kapso"
+          >
+            Negócios
+          </button>
+          <button 
             className={`chat-tab-btn ${activePlatform === 'telegram' ? 'active' : ''}`}
             onClick={() => { setActivePlatform('telegram'); setActiveContactId(null); }}
             style={{ 
               flex: 1, 
-              padding: '12px', 
+              padding: '12px 6px', 
               background: 'transparent', 
               border: 'none', 
               color: activePlatform === 'telegram' ? '#0284C7' : '#A1A1AA', 
               borderBottom: activePlatform === 'telegram' ? '2px solid #0284C7' : '2px solid transparent', 
               fontWeight: 600, 
+              fontSize: '0.84rem',
               cursor: 'pointer',
               transition: 'all 0.2s'
             }}
@@ -525,11 +579,74 @@ export default function Chat() {
           </label>
         </div>
 
+        {activePlatform === 'kapso' && (
+          <div style={{
+            margin: '0 16px 12px 16px',
+            padding: '10px 12px',
+            borderRadius: '10px',
+            backgroundColor: 'rgba(16, 185, 129, 0.1)',
+            border: '1px solid rgba(16, 185, 129, 0.28)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+            fontSize: '0.78rem'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#A7F3D0' }}>
+              <strong>🟢 Kapso Oficial</strong>
+              <span>
+                {kapsoInfo?.enabled && kapsoInfo?.has_api_key
+                  ? (kapsoInfo.display_phone_number || 'Conectado')
+                  : 'Configurar em Conexões'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <input
+                type="text"
+                value={newKapsoPhone}
+                onChange={(e) => setNewKapsoPhone(e.target.value)}
+                placeholder="Iniciar chat (ex: 5561999999999)"
+                style={{
+                  flex: 1,
+                  padding: '6px 8px',
+                  borderRadius: '6px',
+                  border: '1px solid rgba(255,255,255,0.15)',
+                  background: 'rgba(0,0,0,0.25)',
+                  color: '#fff',
+                  fontSize: '0.76rem'
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const digits = newKapsoPhone.replace(/\D/g, '');
+                  if (!digits) return;
+                  setActiveContactId(`${digits}@kapso`);
+                  setNewKapsoPhone('');
+                }}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: '#10B981',
+                  color: '#fff',
+                  fontWeight: 600,
+                  fontSize: '0.75rem',
+                  cursor: 'pointer'
+                }}
+              >
+                Abrir
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="chat-list">
           {(() => {
-            const filteredContacts = waContacts.filter(c => 
-              activePlatform === 'telegram' ? c.id.endsWith('@telegram') : !c.id.endsWith('@telegram')
-            );
+            const filteredContacts = waContacts.filter(c => {
+              if (activePlatform === 'telegram') return c.id.endsWith('@telegram');
+              if (activePlatform === 'kapso') return c.id.endsWith('@kapso');
+              return !c.id.endsWith('@telegram') && !c.id.endsWith('@kapso');
+            });
             
             if (filteredContacts.length === 0) {
               return (
@@ -538,6 +655,11 @@ export default function Chat() {
                     <>
                       <p>O Telegram está conectado, mas ainda não há mensagens recentes aqui.</p>
                       <p style={{ marginTop: '8px', fontSize: '0.8rem' }}>As conversas aparecerão assim que novos contatos enviarem mensagens pelo bot.</p>
+                    </>
+                  ) : activePlatform === 'kapso' ? (
+                    <>
+                      <p>Nenhuma conversa em <strong>Negócios (Kapso)</strong> ainda.</p>
+                      <p style={{ marginTop: '8px', fontSize: '0.8rem' }}>Digite um número acima para iniciar uma conversa oficial ou aguarde mensagens pelo webhook da Kapso.</p>
                     </>
                   ) : (
                     <p>Nenhuma conversa no WhatsApp ainda.</p>
