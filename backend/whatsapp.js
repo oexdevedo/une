@@ -1,4 +1,4 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, downloadMediaMessage, Browsers } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, downloadMediaMessage, Browsers, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const path = require('path');
 const fs = require('fs');
@@ -65,7 +65,16 @@ async function connectToWhatsApp(workspaceId, forceNew = false, slot = 1) {
   ];
   const chosenBrowser = browserProfiles[(numSlot - 1) % browserProfiles.length] || Browsers.ubuntu('Chrome');
 
+  let waVersion;
+  try {
+    const latest = await fetchLatestBaileysVersion();
+    waVersion = latest.version;
+  } catch (e) {
+    console.warn('Não foi possível buscar última versão do WhatsApp Web, usando padrão:', e.message);
+  }
+
   const sock = makeWASocket({
+    ...(waVersion ? { version: waVersion } : {}),
     auth: state,
     printQRInTerminal: false,
     syncFullHistory: false,
