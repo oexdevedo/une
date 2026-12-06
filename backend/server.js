@@ -4073,6 +4073,18 @@ app.get('/api/connections/kapso/templates', async (req, res) => {
   }
 });
 
+app.post('/api/connections/kapso/templates', async (req, res) => {
+  try {
+    const workspaceId = getEffectiveWorkspaceId(req);
+    const kapso = require('./kapso');
+    const template = await kapso.createTemplate(workspaceId, req.body);
+    res.json({ success: true, template });
+  } catch (err) {
+    console.error('Erro ao criar template Kapso:', err);
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
 app.get('/api/connections/kapso/conversations', async (req, res) => {
   try {
     const workspaceId = getEffectiveWorkspaceId(req);
@@ -4260,7 +4272,10 @@ app.post('/api/mass-dispatch/start', upload.single('file'), async (req, res) => 
       safe_hours_only,
       kapso_template_name,
       kapso_template_lang,
-      kapso_template_param_name
+      kapso_template_param_name,
+      kapso_template_url_suffix,
+      kapso_template_url_btn_index,
+      kapso_template_header_image
     } = req.body;
 
     let parsedTemplates = [];
@@ -4298,7 +4313,10 @@ app.post('/api/mass-dispatch/start', upload.single('file'), async (req, res) => 
         safeHoursOnly: safe_hours_only === true || safe_hours_only === 'true',
         kapsoTemplateName: kapso_template_name || '',
         kapsoTemplateLang: kapso_template_lang || 'pt_BR',
-        kapsoTemplateParamName: kapso_template_param_name || ''
+        kapsoTemplateParamName: kapso_template_param_name || '',
+        kapsoTemplateUrlSuffix: kapso_template_url_suffix || '',
+        kapsoTemplateUrlBtnIndex: kapso_template_url_btn_index !== undefined && kapso_template_url_btn_index !== '' ? String(kapso_template_url_btn_index) : '0',
+        kapsoTemplateHeaderImage: kapso_template_header_image || ''
       }
     });
 

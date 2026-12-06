@@ -262,7 +262,16 @@ async function sendSingleMessage(workspaceId, targetDest, text, file, contactNam
     const tplName = options.kapsoTemplateName || '';
     const tplLang = options.kapsoTemplateLang || 'pt_BR';
     const tplParamName = options.kapsoTemplateParamName || '';
+    const tplUrlSuffix = options.kapsoTemplateUrlSuffix || '';
+    const tplUrlBtnIndex = options.kapsoTemplateUrlBtnIndex !== undefined ? String(options.kapsoTemplateUrlBtnIndex) : '0';
+    const tplHeaderImage = options.kapsoTemplateHeaderImage || '';
     const components = [];
+    if (tplName && tplHeaderImage) {
+      components.push({
+        type: 'header',
+        parameters: [{ type: 'image', image: { link: tplHeaderImage } }]
+      });
+    }
     if (tplName && tplParamName) {
       const firstName = (contactName || 'Cliente').trim().split(' ')[0] || 'Cliente';
       const isNumeric = /^\d+$/.test(tplParamName);
@@ -273,6 +282,14 @@ async function sendSingleMessage(workspaceId, targetDest, text, file, contactNam
             ? { type: 'text', text: firstName }
             : { type: 'text', parameterName: tplParamName, text: firstName }
         ]
+      });
+    }
+    if (tplName && tplUrlSuffix) {
+      components.push({
+        type: 'button',
+        sub_type: 'url',
+        index: tplUrlBtnIndex,
+        parameters: [{ type: 'text', text: tplUrlSuffix }]
       });
     }
     return await kapsoApi.sendMessage(workspaceId, targetDest, text, {
@@ -475,7 +492,10 @@ async function runCampaignLoop(workspaceId, listId) {
           enableAntiHash: cfg.enableAntiHash !== false,
           kapsoTemplateName: cfg.kapsoTemplateName || '',
           kapsoTemplateLang: cfg.kapsoTemplateLang || 'pt_BR',
-          kapsoTemplateParamName: cfg.kapsoTemplateParamName || ''
+          kapsoTemplateParamName: cfg.kapsoTemplateParamName || '',
+          kapsoTemplateUrlSuffix: cfg.kapsoTemplateUrlSuffix || '',
+          kapsoTemplateUrlBtnIndex: cfg.kapsoTemplateUrlBtnIndex || '0',
+          kapsoTemplateHeaderImage: cfg.kapsoTemplateHeaderImage || ''
         });
         if (mIdx < messagesToSend.length - 1) {
           await interruptibleSleep(runtime, 2000 + Math.floor(Math.random() * 1500));

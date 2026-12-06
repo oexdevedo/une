@@ -318,6 +318,130 @@ async function listTemplates(workspaceId = 1) {
   return data.data || [];
 }
 
+async function createTemplate(workspaceId = 1, spec = {}) {
+  const cfg = await getKapsoConfig(workspaceId);
+  if (!cfg?.api_key) throw new Error('KAPSO_API_KEY não configurada.');
+  const wabaId = cfg.business_account_id || DEFAULT_KAPSO_WABA_ID;
+
+  const rawName = String(spec.name || '').trim().toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!rawName || rawName.length < 3) {
+    throw new Error('Nome do template inválido. Use letras minúsculas, números e underline (mínimo 3 caracteres).');
+  }
+
+  const bodyText = String(spec.body_text || '').trim();
+  if (!bodyText) {
+    throw new Error('O texto principal (corpo) do template é obrigatório.');
+  }
+
+  const category = ['MARKETING', 'UTILITY'].includes(String(spec.category || '').toUpperCase())
+    ? String(spec.category).toUpperCase()
+    : 'MARKETING';
+  const language = String(spec.language || 'pt_BR').trim() || 'pt_BR';
+
+  // Detecta variáveis no corpo ({{nome}} nomeadas ou {{1}} posicionais)
+  const varMatches = [...bodyText.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}/g)];
+  const uniqueVars = [...new Set(varMatches.map(m => m[1]))];
+  const hasNamedVars = uniqueVars.some(v => !/^\d+$/.test(v));
+  const hasPositionalVars = uniqueVars.some(v => /^\d+$/.test(v));
+  if (hasNamedVars && hasPositionalVars) {
+    throw new Error('Não misture variáveis nomeadas ({{nome}}) com posicionais ({{1}}) no mesmo texto.');
+  }
+
+  const components = [];
+
+  if (spec.header_text && String(spec.header_text).trim()) {
+    components.push({
+      type: 'HEADER',
+      format: 'TEXT',
+      text: String(spec.header_text).trim()
+    });
+  }
+
+  const bodyComponent = {
+    type: 'BODY',
+    text: bodyText
+  };
+  if (hasNamedVars) {
+    bodyComponent.example = {
+      body_text_named_params: uniqueVars.map(v => ({
+        param_name: v,
+        example: v.includes('nome') ? 'Maria' : (v.includes('link') ? 'https://unne.com.br' : 'Exemplo')
+      }))
+    };
+  } else if (hasPositionalVars) {
+    bodyComponent.example = {
+      body_text: [uniqueVars.map((_, i) => (i === 0 ? 'Maria' : `Exemplo ${i + 1}`))]
+    };
+  }
+  components.push(bodyComponent);
+
+  if (spec.footer_text && String(spec.footer_text).trim()) {
+    components.push({
+      type: 'FOOTER',
+      text: String(spec.footer_text).trim().slice(0, 60)
+    });
+  }
+
+  // Botões seguindo ordem estrita da Meta: QUICK_REPLY primeiro, depois URL (nunca intercalar!)
+  const buttons = [];
+  if (spec.include_opt_out_button) {
+    buttons.push({
+      type: 'QUICK_REPLY',
+      text: String(spec.opt_out_label || 'Não tenho interesse').trim().slice(0, 25)
+    });
+  }
+  if (spec.cta_url && String(spec.cta_url).trim()) {
+    const cleanUrl = String(spec.cta_url).trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      throw new Error('A URL do botão de link deve começar com https://');
+    }
+    const urlBtn = {
+      type: 'URL',
+      text: String(spec.cta_url_label || 'Acessar agora').trim().slice(0, 25),
+      url: cleanUrl
+    };
+    if (cleanUrl.includes('{{1}}')) {
+      const suffixExample = String(spec.cta_url_example || 'oferta').trim().replace(/^\/+/, '');
+      urlBtn.example = [cleanUrl.replace('{{1}}', suffixExample)];
+    }
+    buttons.push(urlBtn);
+  }
+  if (buttons.length > 0) {
+    components.push({
+      type: 'BUTTONS',
+      buttons
+    });
+  }
+
+  const payload = {
+    name: rawName,
+    language,
+    category,
+    ...(hasNamedVars ? { parameter_format: 'NAMED' } : {}),
+    components
+  };
+
+  const res = await fetch(`${KAPSO_API_BASE_URL}/meta/whatsapp/${META_GRAPH_VERSION}/${wabaId}/message_templates`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-API-Key': cfg.api_key
+    },
+    body: JSON.stringify(payload)
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    const errMsg = data?.error?.error_user_msg || data?.error?.message || data?.message || `Erro ao criar template na Meta (${res.status})`;
+    throw new Error(errMsg);
+  }
+
+  return { ...data, name: rawName, language, category };
+}
+
 async function listConversations(workspaceId = 1, limit = 20) {
   const cfg = await getKapsoConfig(workspaceId);
   const client = createClient(cfg?.api_key);
@@ -450,6 +574,42 @@ function extractTextFromMessage(msg) {
   return `[${msg.type || 'mensagem'}]`;
 }
 
+const OPT_OUT_PATTERNS = [
+  /^sair$/i,
+  /^parar$/i,
+  /^stop$/i,
+  /^cancelar$/i,
+  /^descadastrar$/i,
+  /n[aã]o tenho interesse/i,
+  /n[aã]o quero receber/i,
+  /remover da lista/i
+];
+
+async function applyAutoOptOutIfNeeded(workspaceId, phone, text) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText || !OPT_OUT_PATTERNS.some(rx => rx.test(cleanText))) {
+    return false;
+  }
+  try {
+    const cleanDigits = String(phone || '').replace(/\D/g, '');
+    if (!cleanDigits) return false;
+    const last8 = cleanDigits.slice(-8);
+    const database = await db.getDB();
+    const res = await database.run(
+      `UPDATE contacts
+       SET status = 'Opt-out'
+       WHERE workspace_id = ?
+         AND (REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '(', ''), ')', '') LIKE ? OR phone LIKE ?)`,
+      [workspaceId, `%${last8}%`, `%${cleanDigits}%`]
+    );
+    console.log(`🛑 [Kapso Opt-out] Contato ${cleanDigits} marcou Opt-out ("${cleanText}"). Registros atualizados: ${res?.changes || 0}`);
+    return true;
+  } catch (err) {
+    console.warn('[Kapso Opt-out] Falha ao atualizar contato:', err.message);
+    return false;
+  }
+}
+
 async function processWebhookEvent({ rawBody, body, headers = {}, workspaceId = 1 }) {
   const cfg = await getKapsoConfig(workspaceId);
   const secret = process.env.KAPSO_WEBHOOK_SECRET || cfg?.webhook_secret || '';
@@ -467,6 +627,7 @@ async function processWebhookEvent({ rawBody, body, headers = {}, workspaceId = 
 
   const eventType = headers['x-webhook-event'] || body?.event || '';
   let processed = 0;
+  let optOutApplied = false;
 
   // 1) Formato Kapso v2 (batch ou evento único)
   const items = Array.isArray(body?.data) ? body.data : (body?.message ? [body] : []);
@@ -479,15 +640,19 @@ async function processWebhookEvent({ rawBody, body, headers = {}, workspaceId = 
       (!msg.from_me && msg.from && msg.from !== cfg?.display_phone_number?.replace(/\D/g, ''));
     const phone = isInbound ? (msg.from || item?.conversation?.phone_number) : (msg.to || item?.conversation?.phone_number);
     if (phone) {
+      const msgText = extractTextFromMessage(msg);
       await saveKapsoMessageToDB(workspaceId, {
         id: msg.id,
         phone,
         fromMe: !isInbound,
-        text: extractTextFromMessage(msg),
+        text: msgText,
         type: msg.type || 'text',
         timestamp: Number(msg.timestamp) || Math.floor(Date.now() / 1000),
         pushName: item?.conversation?.contact_name || item?.contact?.profile?.name || phone
       });
+      if (isInbound && await applyAutoOptOutIfNeeded(workspaceId, phone, msgText)) {
+        optOutApplied = true;
+      }
       processed++;
     }
   }
@@ -502,22 +667,26 @@ async function processWebhookEvent({ rawBody, body, headers = {}, workspaceId = 
           if (c.wa_id) contactsMap[c.wa_id] = c.profile?.name || c.wa_id;
         }
         for (const msg of (val.messages || [])) {
+          const msgText = extractTextFromMessage(msg);
           await saveKapsoMessageToDB(workspaceId, {
             id: msg.id,
             phone: msg.from,
             fromMe: false,
-            text: extractTextFromMessage(msg),
+            text: msgText,
             type: msg.type || 'text',
             timestamp: Number(msg.timestamp) || Math.floor(Date.now() / 1000),
             pushName: contactsMap[msg.from] || msg.from
           });
+          if (await applyAutoOptOutIfNeeded(workspaceId, msg.from, msgText)) {
+            optOutApplied = true;
+          }
           processed++;
         }
       }
     }
   }
 
-  return { status: 200, received: true, event: eventType || 'meta', processed };
+  return { status: 200, received: true, event: eventType || 'meta', processed, opt_out_applied: optOutApplied };
 }
 
 module.exports = {
@@ -536,6 +705,7 @@ module.exports = {
   getStatus,
   getPhoneNumbers,
   listTemplates,
+  createTemplate,
   listConversations,
   sendTextMessage,
   sendTemplateMessage,

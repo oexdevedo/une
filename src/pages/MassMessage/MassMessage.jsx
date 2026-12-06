@@ -50,6 +50,21 @@ export default function MassMessage() {
   const [kapsoPhone, setKapsoPhone] = useState('');
   const [kapsoMetaTemplates, setKapsoMetaTemplates] = useState([]);
   const [kapsoTemplateName, setKapsoTemplateName] = useState('');
+  const [kapsoTemplateUrlSuffix, setKapsoTemplateUrlSuffix] = useState('');
+  const [kapsoTemplateHeaderImage, setKapsoTemplateHeaderImage] = useState('');
+  const [showCreateKapsoTpl, setShowCreateKapsoTpl] = useState(false);
+  const [creatingKapsoTpl, setCreatingKapsoTpl] = useState(false);
+  const [newKapsoTpl, setNewKapsoTpl] = useState({
+    name: '',
+    category: 'MARKETING',
+    header_text: '',
+    body_text: 'Olá {{nome}}, temos uma novidade especial para você! Clique no botão abaixo para conferir.',
+    footer_text: 'Responda SAIR para não receber mais ofertas',
+    cta_url_label: 'Ver oferta agora',
+    cta_url: 'https://',
+    cta_url_example: 'promocao',
+    include_opt_out_button: true
+  });
   const [waConnectedCount, setWaConnectedCount] = useState(0);
   const [waSlots, setWaSlots] = useState([]);
   const [tgConnectedCount, setTgConnectedCount] = useState(0);
@@ -964,6 +979,8 @@ export default function MassMessage() {
       ? kapsoMetaTemplates.find(t => t.name === kapsoTemplateName)
       : null;
     const selectedKapsoBodyComp = (selectedKapsoTplObj?.components || []).find(c => String(c.type || '').toUpperCase() === 'BODY');
+    const selectedKapsoButtonsComp = (selectedKapsoTplObj?.components || []).find(c => String(c.type || '').toUpperCase() === 'BUTTONS');
+    const selectedKapsoUrlBtnIdx = (selectedKapsoButtonsComp?.buttons || []).findIndex(b => String(b.type || '').toUpperCase() === 'URL' && String(b.url || '').includes('{{1}}'));
     const selectedKapsoParamMatch = selectedKapsoBodyComp?.text ? selectedKapsoBodyComp.text.match(/\{\{([a-zA-Z0-9_]+)\}\}/) : null;
     const kapsoTemplateParamName = selectedKapsoParamMatch ? selectedKapsoParamMatch[1] : '';
     const kapsoTemplateLang = selectedKapsoTplObj?.language || 'pt_BR';
@@ -1043,6 +1060,13 @@ export default function MassMessage() {
           formData.append('kapso_template_name', kapsoTemplateName);
           formData.append('kapso_template_lang', kapsoTemplateLang);
           formData.append('kapso_template_param_name', kapsoTemplateParamName);
+          if (selectedKapsoUrlBtnIdx >= 0 && kapsoTemplateUrlSuffix.trim()) {
+            formData.append('kapso_template_url_suffix', kapsoTemplateUrlSuffix.trim());
+            formData.append('kapso_template_url_btn_index', String(selectedKapsoUrlBtnIdx));
+          }
+          if (kapsoTemplateHeaderImage.trim()) {
+            formData.append('kapso_template_header_image', kapsoTemplateHeaderImage.trim());
+          }
         }
         formData.append('file', attachment);
         startRes = await fetch('/api/mass-dispatch/start', {
@@ -1067,6 +1091,9 @@ export default function MassMessage() {
             kapso_template_name: channel === 'kapso' ? kapsoTemplateName : '',
             kapso_template_lang: kapsoTemplateLang,
             kapso_template_param_name: kapsoTemplateParamName,
+            kapso_template_url_suffix: selectedKapsoUrlBtnIdx >= 0 ? kapsoTemplateUrlSuffix.trim() : '',
+            kapso_template_url_btn_index: selectedKapsoUrlBtnIdx >= 0 ? String(selectedKapsoUrlBtnIdx) : '0',
+            kapso_template_header_image: kapsoTemplateHeaderImage.trim(),
             batch_pause: batchPause,
             simulate_typing: simulateTyping,
             enable_daily_limit: enableDailyLimit,
@@ -1626,24 +1653,198 @@ export default function MassMessage() {
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
                     <strong style={{ color: '#065f46', fontSize: '0.88rem' }}>
-                      📩 Template Oficial da Meta (obrigatório para disparos fora da janela de 24h)
+                      📩 Template Oficial da Meta (Marketing com Link / Utilitário — fora das 24h)
                     </strong>
-                    <button
-                      type="button"
-                      onClick={() => fetchChannelStatuses()}
-                      style={{
-                        padding: '4px 10px',
-                        borderRadius: '6px',
-                        border: '1px solid #6ee7b7',
-                        background: '#fff',
-                        color: '#065f46',
-                        fontSize: '0.76rem',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      ↻ Atualizar Templates
-                    </button>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateKapsoTpl(!showCreateKapsoTpl)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          background: '#059669',
+                          color: '#fff',
+                          fontWeight: 600,
+                          fontSize: '0.76rem',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {showCreateKapsoTpl ? 'Fechar Criador' : '+ Criar Template Marketing / Link'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => fetchChannelStatuses()}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          border: '1px solid #6ee7b7',
+                          background: '#fff',
+                          color: '#065f46',
+                          fontSize: '0.76rem',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        ↻ Atualizar
+                      </button>
+                    </div>
                   </div>
+
+                  {showCreateKapsoTpl && (
+                    <div style={{
+                      background: '#ffffff',
+                      border: '1px solid #a7f3d0',
+                      borderRadius: '10px',
+                      padding: '14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                      marginTop: '4px'
+                    }}>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#065f46' }}>
+                        Novo Template Oficial (enviado direto para aprovação da Meta)
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
+                        <div>
+                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: '3px' }}>Nome (sem espaços):</label>
+                          <input
+                            type="text"
+                            value={newKapsoTpl.name}
+                            onChange={(e) => setNewKapsoTpl(prev => ({ ...prev, name: e.target.value }))}
+                            placeholder="ex: oferta_consultoria"
+                            style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: '3px' }}>Categoria Meta:</label>
+                          <select
+                            value={newKapsoTpl.category}
+                            onChange={(e) => setNewKapsoTpl(prev => ({ ...prev, category: e.target.value }))}
+                            style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.8rem', background: '#fff' }}
+                          >
+                            <option value="MARKETING">MARKETING (Promoções / Links)</option>
+                            <option value="UTILITY">UTILITY (Avisos / Atendimento)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: '3px' }}>Título/Cabeçalho (opcional):</label>
+                          <input
+                            type="text"
+                            value={newKapsoTpl.header_text}
+                            onChange={(e) => setNewKapsoTpl(prev => ({ ...prev, header_text: e.target.value }))}
+                            placeholder="ex: Novidade Exclusiva"
+                            style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: '3px' }}>
+                          Texto da Mensagem (use {'{{nome}}'} para personalizar com o nome do contato):
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={newKapsoTpl.body_text}
+                          onChange={(e) => setNewKapsoTpl(prev => ({ ...prev, body_text: e.target.value }))}
+                          style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
+                        />
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
+                        <div>
+                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: '3px' }}>Texto do Botão de Link (CTA):</label>
+                          <input
+                            type="text"
+                            value={newKapsoTpl.cta_url_label}
+                            onChange={(e) => setNewKapsoTpl(prev => ({ ...prev, cta_url_label: e.target.value }))}
+                            placeholder="ex: Acessar oferta"
+                            style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: '3px' }}>
+                            URL do Botão (fixa ou com {'{{1}}'} no final):
+                          </label>
+                          <input
+                            type="text"
+                            value={newKapsoTpl.cta_url}
+                            onChange={(e) => setNewKapsoTpl(prev => ({ ...prev, cta_url: e.target.value }))}
+                            placeholder="https://seusite.com/oferta ou https://seusite.com/f/{{1}}"
+                            style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: '#334155', display: 'block', marginBottom: '3px' }}>Rodapé (opcional):</label>
+                          <input
+                            type="text"
+                            value={newKapsoTpl.footer_text}
+                            onChange={(e) => setNewKapsoTpl(prev => ({ ...prev, footer_text: e.target.value }))}
+                            placeholder="Responda SAIR para cancelar"
+                            style={{ width: '100%', padding: '7px 9px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: '#334155', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={newKapsoTpl.include_opt_out_button}
+                            onChange={(e) => setNewKapsoTpl(prev => ({ ...prev, include_opt_out_button: e.target.checked }))}
+                          />
+                          Incluir botão automático "Não tenho interesse" (protege a qualidade do número + Opt-out automático)
+                        </label>
+                        <button
+                          type="button"
+                          disabled={creatingKapsoTpl}
+                          onClick={async () => {
+                            if (!newKapsoTpl.name.trim() || !newKapsoTpl.body_text.trim()) {
+                              alert('Informe o nome e o texto do template.');
+                              return;
+                            }
+                            setCreatingKapsoTpl(true);
+                            try {
+                              const payload = {
+                                ...newKapsoTpl,
+                                cta_url: newKapsoTpl.cta_url && newKapsoTpl.cta_url.trim() !== 'https://' ? newKapsoTpl.cta_url.trim() : ''
+                              };
+                              const res = await fetch('/api/connections/kapso/templates', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload)
+                              });
+                              const data = await res.json();
+                              if (!res.ok || !data.success) {
+                                alert(data.error || 'Erro ao enviar template para a Meta.');
+                              } else {
+                                alert(`✅ Template "${data.template?.name}" enviado para aprovação da Meta (Status: ${data.template?.status || 'PENDING'}).`);
+                                setShowCreateKapsoTpl(false);
+                                setNewKapsoTpl(prev => ({ ...prev, name: '' }));
+                                fetchChannelStatuses();
+                              }
+                            } catch (e) {
+                              alert('Erro de conexão ao criar template.');
+                            } finally {
+                              setCreatingKapsoTpl(false);
+                            }
+                          }}
+                          style={{
+                            padding: '7px 14px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            background: '#059669',
+                            color: '#fff',
+                            fontWeight: 600,
+                            fontSize: '0.8rem',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {creatingKapsoTpl ? 'Enviando à Meta...' : 'Enviar Template para Aprovação'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <select
                     value={kapsoTemplateName}
                     onChange={(e) => setKapsoTemplateName(e.target.value)}
@@ -1659,18 +1860,60 @@ export default function MassMessage() {
                     <option value="">-- Enviar texto livre (apenas janela 24h) --</option>
                     {kapsoMetaTemplates.map(t => (
                       <option key={t.id || t.name} value={t.name}>
-                        {t.name} ({t.language || 'pt_BR'}) — {t.status === 'APPROVED' ? '✅ Aprovado' : `⏳ ${t.status}`}
+                        {t.name} [{t.category || 'META'}] ({t.language || 'pt_BR'}) — {t.status === 'APPROVED' ? '✅ Aprovado' : `⏳ ${t.status}`}
                       </option>
                     ))}
                   </select>
                   {kapsoTemplateName && (() => {
                     const tpl = kapsoMetaTemplates.find(t => t.name === kapsoTemplateName);
                     const body = (tpl?.components || []).find(c => String(c.type || '').toUpperCase() === 'BODY')?.text;
-                    return body ? (
-                      <div style={{ fontSize: '0.8rem', color: '#047857', background: '#ffffff', padding: '8px 10px', borderRadius: '8px', border: '1px solid #d1fae5' }}>
-                        <strong>Prévia:</strong> {body}
+                    const headerComp = (tpl?.components || []).find(c => String(c.type || '').toUpperCase() === 'HEADER');
+                    const btnsComp = (tpl?.components || []).find(c => String(c.type || '').toUpperCase() === 'BUTTONS');
+                    const urlBtn = (btnsComp?.buttons || []).find(b => String(b.type || '').toUpperCase() === 'URL');
+                    const hasDynamicUrl = urlBtn && String(urlBtn.url || '').includes('{{1}}');
+                    const hasImageHeader = headerComp && String(headerComp.format || '').toUpperCase() === 'IMAGE';
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {body && (
+                          <div style={{ fontSize: '0.8rem', color: '#047857', background: '#ffffff', padding: '8px 10px', borderRadius: '8px', border: '1px solid #d1fae5' }}>
+                            <strong>Prévia:</strong> {body}
+                            {urlBtn && (
+                              <div style={{ marginTop: '4px', color: '#0369a1' }}>
+                                🔗 <strong>Botão Link:</strong> {urlBtn.text} → <code>{urlBtn.url}</code>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {hasDynamicUrl && (
+                          <div>
+                            <label style={{ fontSize: '0.76rem', fontWeight: 600, color: '#065f46', display: 'block', marginBottom: '3px' }}>
+                              Destino do Link Dinâmico (substitui {'{{1}}'} em {urlBtn.url}):
+                            </label>
+                            <input
+                              type="text"
+                              value={kapsoTemplateUrlSuffix}
+                              onChange={(e) => setKapsoTemplateUrlSuffix(e.target.value)}
+                              placeholder="ex: captura-consultoria"
+                              style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #6ee7b7', background: '#fff', fontSize: '0.82rem' }}
+                            />
+                          </div>
+                        )}
+                        {hasImageHeader && (
+                          <div>
+                            <label style={{ fontSize: '0.76rem', fontWeight: 600, color: '#065f46', display: 'block', marginBottom: '3px' }}>
+                              URL pública da Imagem de Capa (Header IMAGE):
+                            </label>
+                            <input
+                              type="text"
+                              value={kapsoTemplateHeaderImage}
+                              onChange={(e) => setKapsoTemplateHeaderImage(e.target.value)}
+                              placeholder="https://seusite.com/banner.jpg"
+                              style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid #6ee7b7', background: '#fff', fontSize: '0.82rem' }}
+                            />
+                          </div>
+                        )}
                       </div>
-                    ) : null;
+                    );
                   })()}
                 </div>
               )}
