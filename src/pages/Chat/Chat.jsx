@@ -27,6 +27,10 @@ export default function Chat() {
   const [activeContactId, setActiveContactId] = useState(null);
   const [activePlatform, setActivePlatform] = useState('whatsapp');
   const [kapsoInfo, setKapsoInfo] = useState(null);
+  const [kapsoTemplates, setKapsoTemplates] = useState([]);
+  const [selectedKapsoTemplate, setSelectedKapsoTemplate] = useState('');
+  const [kapsoParamValue, setKapsoParamValue] = useState('');
+  const [sendingTemplate, setSendingTemplate] = useState(false);
   const [newKapsoPhone, setNewKapsoPhone] = useState('');
   const [inputValue, setInputValue] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -56,12 +60,28 @@ export default function Chat() {
       })
       .catch(err => console.error('Error fetching agents:', err));
 
-    // Status da conta Kapso (Negócios - API Oficial)
+    // Status da conta Kapso (Negócios - API Oficial) e templates aprovados
+    const loadKapsoTemplates = () => {
+      fetch(`/api/connections/kapso/templates?workspace_id=${workspaceId}`)
+        .then(res => res.json())
+        .then(data => {
+          if (data?.success && Array.isArray(data.templates)) {
+            setKapsoTemplates(data.templates);
+            const firstApproved = data.templates.find(t => t.status === 'APPROVED') || data.templates[0];
+            if (firstApproved) {
+              setSelectedKapsoTemplate(prev => prev || firstApproved.name);
+            }
+          }
+        })
+        .catch(() => {});
+    };
+
     fetch(`/api/connections/kapso?workspace_id=${workspaceId}`)
       .then(res => res.json())
       .then(data => {
         if (data?.success && data?.config) {
           setKapsoInfo(data.config);
+          if (data.config.has_api_key) loadKapsoTemplates();
         }
       })
       .catch(() => {});
@@ -279,6 +299,59 @@ export default function Chat() {
       // mas o useEffect já puxa o histórico que agora inclui as msg enviadas (fromMe: true).
     } catch (err) {
       console.error('Error sending message:', err);
+    }
+  };
+
+  const handleSendKapsoTemplate = async () => {
+    if (!activeContactId || !selectedKapsoTemplate || sendingTemplate) return;
+    const tpl = kapsoTemplates.find(t => t.name === selectedKapsoTemplate);
+    if (!tpl) return;
+    if (tpl.status && tpl.status !== 'APPROVED') {
+      alert(`O template "${tpl.name}" ainda está com status ${tpl.status} na Meta. Aguarde a aprovação (costuma levar 1-2 minutos) e clique em atualizar.`);
+      return;
+    }
+
+    const bodyComp = (tpl.components || []).find(c => String(c.type || '').toUpperCase() === 'BODY');
+    const bodyText = bodyComp?.text || '';
+    const matches = [...bodyText.matchAll(/\{\{([a-zA-Z0-9_]+)\}\}/g)];
+    const components = [];
+    if (matches.length > 0) {
+      const val = (kapsoParamValue || activeContact?.name || 'Cliente').trim();
+      components.push({
+        type: 'body',
+        parameters: matches.map(m => {
+          const key = m[1];
+          const isNumeric = /^\d+$/.test(key);
+          return isNumeric
+            ? { type: 'text', text: val }
+            : { type: 'text', parameterName: key, text: val };
+        })
+      });
+    }
+
+    setSendingTemplate(true);
+    try {
+      const res = await fetch('/api/connections/kapso/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_id: workspaceId,
+          to: activeContactId.replace('@kapso', ''),
+          template_name: tpl.name,
+          language_code: tpl.language || 'pt_BR',
+          components,
+          contact_name: activeContact?.name || ''
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        alert(data.error || 'Erro ao enviar template via Kapso.');
+      }
+    } catch (err) {
+      console.error('Error sending Kapso template:', err);
+      alert('Erro de comunicação ao enviar template.');
+    } finally {
+      setSendingTemplate(false);
     }
   };
 
@@ -922,7 +995,7 @@ export default function Chat() {
                       <span style={{fontWeight: 500, fontSize: '0.85rem', wordBreak: 'break-all'}}>{msg.text || 'Arquivo'}</span>
                     </div>
                   )}
-                  {(!msg.type || msg.type === 'text') && msg.text}
+                  {(!msg.type || msg.type === 'text' || msg.type === 'template') && msg.text}
                 </div>
               </div>
             );
@@ -955,6 +1028,110 @@ export default function Chat() {
             </button>
           )}
         </div>
+
+        {activeContactId && activeContactId.endsWith('@kapso') && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            flexWrap: 'wrap',
+            padding: '8px 16px',
+            backgroundColor: '#ECFDF5',
+            borderTop: '1px solid #A7F3D0',
+            fontSize: '0.8rem'
+          }}>
+            <span style={{ fontWeight: 700, color: '#065F46' }}>📩 Template Meta (fora das 24h):</span>
+            <select
+              value={selectedKapsoTemplate}
+              onChange={(e) => setSelectedKapsoTemplate(e.target.value)}
+              style={{
+                padding: '5px 8px',
+                borderRadius: '6px',
+                border: '1px solid #6EE7B7',
+                background: '#fff',
+                color: '#064E3B',
+                fontSize: '0.8rem'
+              }}
+            >
+              {kapsoTemplates.length === 0 ? (
+                <option value="">Nenhum template encontrado</option>
+              ) : (
+                kapsoTemplates.map(t => (
+                  <option key={t.id || t.name} value={t.name}>
+                    {t.name} ({t.language || 'pt_BR'}) — {t.status === 'APPROVED' ? '✅ Aprovado' : `⏳ ${t.status}`}
+                  </option>
+                ))
+              )}
+            </select>
+            {(() => {
+              const tpl = kapsoTemplates.find(t => t.name === selectedKapsoTemplate);
+              const bodyComp = (tpl?.components || []).find(c => String(c.type || '').toUpperCase() === 'BODY');
+              if (bodyComp?.text && /\{\{([a-zA-Z0-9_]+)\}\}/.test(bodyComp.text)) {
+                return (
+                  <input
+                    type="text"
+                    value={kapsoParamValue}
+                    onChange={(e) => setKapsoParamValue(e.target.value)}
+                    placeholder={`Nome (padrão: ${activeContact?.name || 'Cliente'})`}
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: '6px',
+                      border: '1px solid #6EE7B7',
+                      background: '#fff',
+                      fontSize: '0.8rem',
+                      width: '170px'
+                    }}
+                  />
+                );
+              }
+              return null;
+            })()}
+            <button
+              type="button"
+              onClick={handleSendKapsoTemplate}
+              disabled={sendingTemplate || !selectedKapsoTemplate}
+              style={{
+                padding: '5px 12px',
+                borderRadius: '6px',
+                border: 'none',
+                background: '#059669',
+                color: '#fff',
+                fontWeight: 600,
+                fontSize: '0.8rem',
+                cursor: 'pointer'
+              }}
+            >
+              {sendingTemplate ? 'Enviando...' : 'Enviar Template'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                fetch(`/api/connections/kapso/templates?workspace_id=${workspaceId}`)
+                  .then(r => r.json())
+                  .then(d => {
+                    if (d?.success && Array.isArray(d.templates)) {
+                      setKapsoTemplates(d.templates);
+                      const first = d.templates.find(t => t.status === 'APPROVED') || d.templates[0];
+                      if (first && !selectedKapsoTemplate) setSelectedKapsoTemplate(first.name);
+                    }
+                  })
+                  .catch(() => {});
+              }}
+              style={{
+                padding: '5px 8px',
+                borderRadius: '6px',
+                border: '1px solid #6EE7B7',
+                background: '#fff',
+                color: '#065F46',
+                fontSize: '0.78rem',
+                cursor: 'pointer'
+              }}
+              title="Atualizar status de aprovação dos templates na Meta"
+            >
+              ↻ Atualizar
+            </button>
+          </div>
+        )}
 
         <div className="chat-input-container">
           {isRecording ? (

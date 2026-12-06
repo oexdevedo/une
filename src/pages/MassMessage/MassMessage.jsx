@@ -48,6 +48,8 @@ export default function MassMessage() {
   const [waStatus, setWaStatus] = useState('disconnected');
   const [kapsoStatus, setKapsoStatus] = useState('disconnected');
   const [kapsoPhone, setKapsoPhone] = useState('');
+  const [kapsoMetaTemplates, setKapsoMetaTemplates] = useState([]);
+  const [kapsoTemplateName, setKapsoTemplateName] = useState('');
   const [waConnectedCount, setWaConnectedCount] = useState(0);
   const [waSlots, setWaSlots] = useState([]);
   const [tgConnectedCount, setTgConnectedCount] = useState(0);
@@ -462,6 +464,18 @@ export default function MassMessage() {
       if (kapsoData?.success && kapsoData?.config?.has_api_key && kapsoData?.config?.phone_number_id) {
         setKapsoStatus('connected');
         setKapsoPhone(kapsoData.config.display_phone_number || kapsoData.config.phone_number_id);
+        fetch(`/api/connections/kapso/templates?workspace_id=${workspaceId}`)
+          .then(r => r.json())
+          .then(d => {
+            if (d?.success && Array.isArray(d.templates)) {
+              setKapsoMetaTemplates(d.templates);
+              const firstApproved = d.templates.find(t => t.status === 'APPROVED') || d.templates[0];
+              if (firstApproved) {
+                setKapsoTemplateName(prev => prev || firstApproved.name);
+              }
+            }
+          })
+          .catch(() => {});
       } else {
         setKapsoStatus('disconnected');
         setKapsoPhone('');
@@ -946,9 +960,21 @@ export default function MassMessage() {
     const validTemplates = selectedTemplates
       .map(t => ({ id: t.id, title: t.title || 'Template', content: String(t.content || '').trim() }))
       .filter(t => t.content.length > 0);
+    const selectedKapsoTplObj = channel === 'kapso'
+      ? kapsoMetaTemplates.find(t => t.name === kapsoTemplateName)
+      : null;
+    const selectedKapsoBodyComp = (selectedKapsoTplObj?.components || []).find(c => String(c.type || '').toUpperCase() === 'BODY');
+    const selectedKapsoParamMatch = selectedKapsoBodyComp?.text ? selectedKapsoBodyComp.text.match(/\{\{([a-zA-Z0-9_]+)\}\}/) : null;
+    const kapsoTemplateParamName = selectedKapsoParamMatch ? selectedKapsoParamMatch[1] : '';
+    const kapsoTemplateLang = selectedKapsoTplObj?.language || 'pt_BR';
+
     const effectiveTemplates = validTemplates.length > 0
       ? validTemplates
-      : (messageText.trim() ? [{ id: 'main', title: 'Mensagem Principal', content: messageText.trim() }] : []);
+      : (messageText.trim()
+        ? [{ id: 'main', title: 'Mensagem Principal', content: messageText.trim() }]
+        : (channel === 'kapso' && kapsoTemplateName
+          ? [{ id: 'kapso_tpl', title: kapsoTemplateName, content: selectedKapsoBodyComp?.text || `[Template: ${kapsoTemplateName}]` }]
+          : []));
 
     if (effectiveTemplates.length === 0) {
       alert('Escreva uma mensagem ou selecione ao menos um template antes de iniciar o disparo.');
@@ -1013,6 +1039,11 @@ export default function MassMessage() {
         formData.append('enable_opt_out_footer', String(enableOptOutFooter));
         formData.append('opt_out_footer_text', String(optOutFooterText));
         formData.append('safe_hours_only', String(safeHoursOnly));
+        if (channel === 'kapso' && kapsoTemplateName) {
+          formData.append('kapso_template_name', kapsoTemplateName);
+          formData.append('kapso_template_lang', kapsoTemplateLang);
+          formData.append('kapso_template_param_name', kapsoTemplateParamName);
+        }
         formData.append('file', attachment);
         startRes = await fetch('/api/mass-dispatch/start', {
           method: 'POST',
@@ -1033,6 +1064,9 @@ export default function MassMessage() {
             min_delay: minDelay,
             max_delay: maxDelay,
             batch_size: batchSize,
+            kapso_template_name: channel === 'kapso' ? kapsoTemplateName : '',
+            kapso_template_lang: kapsoTemplateLang,
+            kapso_template_param_name: kapsoTemplateParamName,
             batch_pause: batchPause,
             simulate_typing: simulateTyping,
             enable_daily_limit: enableDailyLimit,
@@ -1578,6 +1612,68 @@ export default function MassMessage() {
                   )}
                 </div>
               </div>
+
+              {channel === 'kapso' && (
+                <div style={{
+                  marginTop: '16px',
+                  padding: '14px 16px',
+                  borderRadius: '12px',
+                  background: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                    <strong style={{ color: '#065f46', fontSize: '0.88rem' }}>
+                      📩 Template Oficial da Meta (obrigatório para disparos fora da janela de 24h)
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => fetchChannelStatuses()}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '6px',
+                        border: '1px solid #6ee7b7',
+                        background: '#fff',
+                        color: '#065f46',
+                        fontSize: '0.76rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ↻ Atualizar Templates
+                    </button>
+                  </div>
+                  <select
+                    value={kapsoTemplateName}
+                    onChange={(e) => setKapsoTemplateName(e.target.value)}
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid #6ee7b7',
+                      background: '#fff',
+                      fontSize: '0.85rem',
+                      color: '#064e3b'
+                    }}
+                  >
+                    <option value="">-- Enviar texto livre (apenas janela 24h) --</option>
+                    {kapsoMetaTemplates.map(t => (
+                      <option key={t.id || t.name} value={t.name}>
+                        {t.name} ({t.language || 'pt_BR'}) — {t.status === 'APPROVED' ? '✅ Aprovado' : `⏳ ${t.status}`}
+                      </option>
+                    ))}
+                  </select>
+                  {kapsoTemplateName && (() => {
+                    const tpl = kapsoMetaTemplates.find(t => t.name === kapsoTemplateName);
+                    const body = (tpl?.components || []).find(c => String(c.type || '').toUpperCase() === 'BODY')?.text;
+                    return body ? (
+                      <div style={{ fontSize: '0.8rem', color: '#047857', background: '#ffffff', padding: '8px 10px', borderRadius: '8px', border: '1px solid #d1fae5' }}>
+                        <strong>Prévia:</strong> {body}
+                      </div>
+                    ) : null;
+                  })()}
+                </div>
+              )}
             </div>
 
             {/* DESTINATÁRIOS DA CAMPANHA (SUPORTE A MÚLTIPLAS LISTAS) */}

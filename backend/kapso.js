@@ -265,13 +265,29 @@ async function sendTemplateMessage(
 ) {
   const client = createClient(apiKey);
   const cleanTo = normalizeRecipient(to);
+  const normalizedComponents = Array.isArray(components)
+    ? components.map(comp => ({
+        ...comp,
+        ...(Array.isArray(comp.parameters)
+          ? {
+              parameters: comp.parameters.map(p => {
+                const { parameter_name, ...rest } = p;
+                return parameter_name && !rest.parameterName
+                  ? { ...rest, parameterName: parameter_name }
+                  : p;
+              })
+            }
+          : {})
+      }))
+    : [];
+
   return client.messages.sendTemplate({
     phoneNumberId: String(phoneNumberId),
     to: cleanTo,
     template: {
       name: templateName,
       language: { code: languageCode },
-      ...(Array.isArray(components) && components.length > 0 ? { components } : {})
+      ...(normalizedComponents.length > 0 ? { components: normalizedComponents } : {})
     }
   });
 }

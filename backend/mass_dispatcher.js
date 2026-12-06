@@ -259,7 +259,28 @@ async function sendSingleMessage(workspaceId, targetDest, text, file, contactNam
   const channel = options.channel || (targetDest && targetDest.endsWith('@telegram') ? 'telegram' : 'whatsapp');
   if (channel === 'kapso') {
     const kapsoApi = require('./kapso');
-    return await kapsoApi.sendMessage(workspaceId, targetDest, text);
+    const tplName = options.kapsoTemplateName || '';
+    const tplLang = options.kapsoTemplateLang || 'pt_BR';
+    const tplParamName = options.kapsoTemplateParamName || '';
+    const components = [];
+    if (tplName && tplParamName) {
+      const firstName = (contactName || 'Cliente').trim().split(' ')[0] || 'Cliente';
+      const isNumeric = /^\d+$/.test(tplParamName);
+      components.push({
+        type: 'body',
+        parameters: [
+          isNumeric
+            ? { type: 'text', text: firstName }
+            : { type: 'text', parameterName: tplParamName, text: firstName }
+        ]
+      });
+    }
+    return await kapsoApi.sendMessage(workspaceId, targetDest, text, {
+      templateName: tplName || undefined,
+      languageCode: tplLang,
+      components,
+      contactName
+    });
   } else if (channel === 'telegram' || (targetDest && targetDest.endsWith('@telegram'))) {
     const telegramUserApi = require('./telegram_user');
     const userStatus = await telegramUserApi.getStatus(workspaceId);
@@ -451,7 +472,10 @@ async function runCampaignLoop(workspaceId, listId) {
         const fileForThisMsg = mIdx === 0 ? state.file : null;
         lastSentRes = await sendSingleMessage(workspaceId, targetDest, contactMsg, fileForThisMsg, contact.name || '', simulateTyping, {
           channel,
-          enableAntiHash: cfg.enableAntiHash !== false
+          enableAntiHash: cfg.enableAntiHash !== false,
+          kapsoTemplateName: cfg.kapsoTemplateName || '',
+          kapsoTemplateLang: cfg.kapsoTemplateLang || 'pt_BR',
+          kapsoTemplateParamName: cfg.kapsoTemplateParamName || ''
         });
         if (mIdx < messagesToSend.length - 1) {
           await interruptibleSleep(runtime, 2000 + Math.floor(Math.random() * 1500));

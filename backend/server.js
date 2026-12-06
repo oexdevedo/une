@@ -4257,7 +4257,10 @@ app.post('/api/mass-dispatch/start', upload.single('file'), async (req, res) => 
       enable_anti_hash,
       enable_opt_out_footer,
       opt_out_footer_text,
-      safe_hours_only
+      safe_hours_only,
+      kapso_template_name,
+      kapso_template_lang,
+      kapso_template_param_name
     } = req.body;
 
     let parsedTemplates = [];
@@ -4292,7 +4295,10 @@ app.post('/api/mass-dispatch/start', upload.single('file'), async (req, res) => 
         enableAntiHash: enable_anti_hash === undefined ? true : (enable_anti_hash === true || enable_anti_hash === 'true'),
         enableOptOutFooter: enable_opt_out_footer === true || enable_opt_out_footer === 'true',
         optOutFooterText: opt_out_footer_text || "Caso não queira mais receber mensagens, responda 'SAIR'.",
-        safeHoursOnly: safe_hours_only === true || safe_hours_only === 'true'
+        safeHoursOnly: safe_hours_only === true || safe_hours_only === 'true',
+        kapsoTemplateName: kapso_template_name || '',
+        kapsoTemplateLang: kapso_template_lang || 'pt_BR',
+        kapsoTemplateParamName: kapso_template_param_name || ''
       }
     });
 
