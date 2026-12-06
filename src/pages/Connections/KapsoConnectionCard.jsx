@@ -122,7 +122,7 @@ export default function KapsoConnectionCard() {
     }
   };
 
-  const isActive = enabled && hasApiKey && Boolean(phoneNumberId);
+  const isActive = hasApiKey && Boolean(phoneNumberId);
 
   return (
     <div className="connection-card" style={{ border: '1px solid #e2e8f0', borderRadius: '16px', padding: '22px', background: '#fff', marginTop: '20px' }}>
@@ -204,7 +204,11 @@ export default function KapsoConnectionCard() {
               <input
                 type="password"
                 value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setApiKey(v);
+                  if (v.trim() && !v.includes('...')) setEnabled(true);
+                }}
                 placeholder="Cole a nova chave da Kapso..."
                 style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.86rem' }}
               />

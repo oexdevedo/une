@@ -594,7 +594,7 @@ export default function Chat() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#A7F3D0' }}>
               <strong>🟢 Kapso Oficial</strong>
               <span>
-                {kapsoInfo?.enabled && kapsoInfo?.has_api_key
+                {kapsoInfo?.has_api_key
                   ? (kapsoInfo.display_phone_number || 'Conectado')
                   : 'Configurar em Conexões'}
               </span>

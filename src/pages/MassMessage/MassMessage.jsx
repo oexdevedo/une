@@ -459,7 +459,7 @@ export default function MassMessage() {
       const kapsoData = kapsoRes && kapsoRes.ok ? await kapsoRes.json().catch(() => null) : null;
 
       setWaStatus(waData.status || 'disconnected');
-      if (kapsoData?.success && kapsoData?.config?.enabled && kapsoData?.config?.has_api_key && kapsoData?.config?.phone_number_id) {
+      if (kapsoData?.success && kapsoData?.config?.has_api_key && kapsoData?.config?.phone_number_id) {
         setKapsoStatus('connected');
         setKapsoPhone(kapsoData.config.display_phone_number || kapsoData.config.phone_number_id);
       } else {
