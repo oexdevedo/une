@@ -117,7 +117,7 @@ export default function KapsoConnectionCard() {
             🟢 WhatsApp Oficial (Kapso / Meta Cloud API)
           </h3>
           <p style={{ margin: '4px 0 0 0', fontSize: '0.84rem', color: '#64748b' }}>
-            Envio oficial sem risco de banimento por QR Code.
+            Canal independente via API Oficial — não interfere nas linhas do WhatsApp via QR Code (Baileys).
           </p>
         </div>
 
@@ -129,7 +129,7 @@ export default function KapsoConnectionCard() {
           background: enabled ? '#dcfce7' : '#f1f5f9',
           color: enabled ? '#15803d' : '#64748b'
         }}>
-          {enabled ? 'Ativo (Prioritário)' : 'Desativado'}
+          {enabled ? 'Ativo (Canal Isolado)' : 'Desativado'}
         </span>
       </div>
 
@@ -206,7 +206,7 @@ export default function KapsoConnectionCard() {
                 onChange={(e) => setEnabled(e.target.checked)}
                 style={{ width: '16px', height: '16px' }}
               />
-              Usar Kapso como provedor principal de envio de WhatsApp
+              Ativar canal independente Kapso (API Oficial — isolado do Baileys)
             </label>
 
             <button

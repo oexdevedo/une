@@ -256,7 +256,11 @@ function interruptibleSleep(runtime, ms) {
 }
 
 async function sendSingleMessage(workspaceId, targetDest, text, file, contactName, simulateTyping, options = {}) {
-  if (targetDest && targetDest.endsWith('@telegram')) {
+  const channel = options.channel || (targetDest && targetDest.endsWith('@telegram') ? 'telegram' : 'whatsapp');
+  if (channel === 'kapso') {
+    const kapsoApi = require('./kapso');
+    return await kapsoApi.sendMessage(workspaceId, targetDest, text);
+  } else if (channel === 'telegram' || (targetDest && targetDest.endsWith('@telegram'))) {
     const telegramUserApi = require('./telegram_user');
     const userStatus = await telegramUserApi.getStatus(workspaceId);
     if (userStatus && userStatus.connected) {
@@ -284,7 +288,7 @@ async function runCampaignLoop(workspaceId, listId) {
 
   state.total = contacts.length;
   const channel = state.channel || 'whatsapp';
-  const channelName = channel === 'telegram' ? 'Telegram' : 'WhatsApp';
+  const channelName = channel === 'telegram' ? 'Telegram' : channel === 'kapso' ? 'WhatsApp Oficial (Kapso)' : 'WhatsApp (Baileys)';
   const cfg = state.config || {};
   const minDelay = Math.max(1, Number(cfg.minDelay) || 25);
   const maxDelay = Math.max(minDelay, Number(cfg.maxDelay) || 50);
@@ -346,8 +350,8 @@ async function runCampaignLoop(workspaceId, listId) {
     }
 
     // Opt-out check
-    if (channel === 'whatsapp' && contact.status === 'Opt-out') {
-      addCampaignLog(state, 'warning', `⏭️ [WHATSAPP] Ignorado: Contato ${contact.name} solicitou Opt-out previamente.`);
+    if ((channel === 'whatsapp' || channel === 'kapso') && contact.status === 'Opt-out') {
+      addCampaignLog(state, 'warning', `⏭️ [${channelName.toUpperCase()}] Ignorado: Contato ${contact.name} solicitou Opt-out previamente.`);
       sentSet.add(contactKey);
       state.resumeIndex = i + 1;
       state.processedKeys = Array.from(sentSet);
@@ -358,7 +362,9 @@ async function runCampaignLoop(workspaceId, listId) {
     // Trava Diária Anti-Ban por etapa (multiplica pela quantidade de linhas/contas conectadas em rodízio)
     const activeChannelSlots = channel === 'whatsapp'
       ? require('./whatsapp').getConnectedSlots(workspaceId)
-      : require('./telegram_user').getConnectedSlots(workspaceId);
+      : channel === 'telegram'
+        ? require('./telegram_user').getConnectedSlots(workspaceId)
+        : [{ slot: 1 }];
     const activeLinesCount = Math.max(1, activeChannelSlots.length);
     const effectiveDailyLimit = dailySafeLimit * activeLinesCount;
     const effectiveBatchSize = batchSize * activeLinesCount;
@@ -444,6 +450,7 @@ async function runCampaignLoop(workspaceId, listId) {
         const contactMsg = formatMessageForContact(tplItem.content, contact, cfg);
         const fileForThisMsg = mIdx === 0 ? state.file : null;
         lastSentRes = await sendSingleMessage(workspaceId, targetDest, contactMsg, fileForThisMsg, contact.name || '', simulateTyping, {
+          channel,
           enableAntiHash: cfg.enableAntiHash !== false
         });
         if (mIdx < messagesToSend.length - 1) {

@@ -23,11 +23,17 @@ async function getKapsoConfig(workspaceId = 1) {
   const database = await db.getDB();
   let row = await database.get('SELECT * FROM kapso_configs WHERE workspace_id = ?', [workspaceId]);
   if (!row) {
-    // Seed default Kapso config for workspace
+    // Seed isolado (inicia desativado até o usuário habilitar ou preencher credenciais)
     await database.run(
       `INSERT OR IGNORE INTO kapso_configs (workspace_id, api_key, phone_number_id, display_phone_number, enabled)
-       VALUES (?, ?, ?, ?, 1)`,
-      [workspaceId, DEFAULT_KAPSO_API_KEY, DEFAULT_KAPSO_PHONE_NUMBER_ID, '+56920403095']
+       VALUES (?, ?, ?, ?, ?)`,
+      [
+        workspaceId,
+        DEFAULT_KAPSO_API_KEY,
+        DEFAULT_KAPSO_PHONE_NUMBER_ID,
+        null,
+        (DEFAULT_KAPSO_API_KEY && DEFAULT_KAPSO_PHONE_NUMBER_ID) ? 1 : 0
+      ]
     );
     row = await database.get('SELECT * FROM kapso_configs WHERE workspace_id = ?', [workspaceId]);
   }
@@ -135,13 +141,62 @@ async function sendTemplateMessage(phoneNumberId, to, templateName, languageCode
   return data;
 }
 
+async function getStatus(workspaceId = 1) {
+  const cfg = await getKapsoConfig(workspaceId);
+  const isConnected = Boolean(cfg && cfg.enabled && cfg.api_key && cfg.phone_number_id);
+  return {
+    connected: isConnected,
+    status: isConnected ? 'connected' : 'disconnected',
+    enabled: Boolean(cfg?.enabled),
+    phone_number_id: cfg?.phone_number_id || '',
+    display_phone_number: cfg?.display_phone_number || ''
+  };
+}
+
+async function sendMessage(workspaceId, to, text, options = {}) {
+  // Valida cota de mensagens antes do envio (totalmente independente do Baileys)
+  const { checkMessageQuota } = require('./quota_service');
+  await checkMessageQuota(workspaceId);
+
+  const cfg = await getKapsoConfig(workspaceId);
+  if (!cfg || !cfg.enabled || !cfg.api_key || !cfg.phone_number_id) {
+    throw new Error('Kapso (WhatsApp Oficial) não está ativo ou configurado. Configure na aba Conexões.');
+  }
+
+  let result;
+  if (options.templateName) {
+    result = await sendTemplateMessage(
+      cfg.phone_number_id,
+      to,
+      options.templateName,
+      options.languageCode || 'pt_BR',
+      options.components || [],
+      cfg.api_key
+    );
+  } else {
+    result = await sendTextMessage(cfg.phone_number_id, to, text, cfg.api_key);
+  }
+
+  const msgId = result?.messages?.[0]?.id || `kapso_${Date.now()}`;
+  return {
+    success: true,
+    provider: 'kapso',
+    messageId: msgId,
+    key: { id: msgId },
+    usedPhone: cfg.display_phone_number || cfg.phone_number_id,
+    raw: result
+  };
+}
+
 module.exports = {
   DEFAULT_KAPSO_API_KEY,
   DEFAULT_KAPSO_PHONE_NUMBER_ID,
   ensureKapsoTable,
   getKapsoConfig,
   saveKapsoConfig,
+  getStatus,
   getPhoneNumbers,
   sendTextMessage,
-  sendTemplateMessage
+  sendTemplateMessage,
+  sendMessage
 };

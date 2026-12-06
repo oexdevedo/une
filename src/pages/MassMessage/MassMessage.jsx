@@ -44,8 +44,10 @@ export default function MassMessage() {
   const initialDraft = loadDraft();
 
   const [activeTab, setActiveTab] = useState(initialDraft.activeTab || 'mensagem');
-  const [channel, setChannel] = useState(initialDraft.channel || 'whatsapp'); // 'whatsapp' | 'telegram'
+  const [channel, setChannel] = useState(initialDraft.channel || 'whatsapp'); // 'whatsapp' | 'kapso' | 'telegram'
   const [waStatus, setWaStatus] = useState('disconnected');
+  const [kapsoStatus, setKapsoStatus] = useState('disconnected');
+  const [kapsoPhone, setKapsoPhone] = useState('');
   const [waConnectedCount, setWaConnectedCount] = useState(0);
   const [waSlots, setWaSlots] = useState([]);
   const [tgConnectedCount, setTgConnectedCount] = useState(0);
@@ -445,16 +447,25 @@ export default function MassMessage() {
 
   const fetchChannelStatuses = async () => {
     try {
-      const [waRes, tgRes, tgUserRes] = await Promise.all([
+      const [waRes, tgRes, tgUserRes, kapsoRes] = await Promise.all([
         fetch(`/api/connections/whatsapp?workspace_id=${workspaceId}`),
         fetch(`/api/connections/telegram?workspace_id=${workspaceId}`),
-        fetch(`/api/connections/telegram-user?workspace_id=${workspaceId}`).catch(() => null)
+        fetch(`/api/connections/telegram-user?workspace_id=${workspaceId}`).catch(() => null),
+        fetch(`/api/connections/kapso?workspace_id=${workspaceId}`).catch(() => null)
       ]);
       const waData = await waRes.json();
       const tgData = await tgRes.json();
       const tgUserData = tgUserRes && tgUserRes.ok ? await tgUserRes.json().catch(() => null) : null;
+      const kapsoData = kapsoRes && kapsoRes.ok ? await kapsoRes.json().catch(() => null) : null;
 
       setWaStatus(waData.status || 'disconnected');
+      if (kapsoData?.success && kapsoData?.config?.enabled && kapsoData?.config?.has_api_key && kapsoData?.config?.phone_number_id) {
+        setKapsoStatus('connected');
+        setKapsoPhone(kapsoData.config.display_phone_number || kapsoData.config.phone_number_id);
+      } else {
+        setKapsoStatus('disconnected');
+        setKapsoPhone('');
+      }
       setWaConnectedCount(typeof waData.connectedCount === 'number' ? waData.connectedCount : (waData.status === 'connected' ? 1 : 0));
       if (Array.isArray(waData.slots)) {
         setWaSlots(waData.slots);
@@ -553,7 +564,7 @@ export default function MassMessage() {
             sent: saved.sent || 0,
             failed: saved.failed || 0
           });
-          if (saved.channel === 'whatsapp' || saved.channel === 'telegram') {
+          if (saved.channel === 'whatsapp' || saved.channel === 'kapso' || saved.channel === 'telegram') {
             setChannel(saved.channel);
           }
           return;
@@ -945,14 +956,17 @@ export default function MassMessage() {
     }
     if (isDispatching) return;
 
-    const channelName = channel === 'telegram' ? 'Telegram' : 'WhatsApp';
+    const channelName = channel === 'telegram' ? 'Telegram' : channel === 'kapso' ? 'WhatsApp Oficial (Kapso)' : 'WhatsApp (Baileys)';
 
     // Validação estrita de conexão do canal selecionado
     if (channel === 'telegram' && tgStatus !== 'connected') {
       alert('⚠️ O Telegram está desconectado!\n\nAcesse o menu "Conexões" para conectar sua conta ou bot do Telegram antes de iniciar o disparo em massa.');
       return;
+    } else if (channel === 'kapso' && kapsoStatus !== 'connected') {
+      alert('⚠️ O WhatsApp Oficial (Kapso) está desativado ou não configurado!\n\nAcesse o menu "Conexões", configure a API Key e o Phone Number ID do Kapso e ative o canal.');
+      return;
     } else if (channel === 'whatsapp' && waStatus !== 'connected') {
-      alert('⚠️ O WhatsApp está desconectado!\n\nPara que as mensagens sejam entregues, acesse o menu "Conexões", escaneie o QR Code do WhatsApp e depois retorne para realizar o disparo.');
+      alert('⚠️ O WhatsApp (Baileys) está desconectado!\n\nPara que as mensagens sejam entregues pelo Baileys, acesse o menu "Conexões", escaneie o QR Code do WhatsApp e depois retorne para realizar o disparo.');
       return;
     }
 
@@ -1425,11 +1439,20 @@ export default function MassMessage() {
             <span 
               className={`badge ${waStatus === 'connected' ? 'success' : 'light'}`}
               style={{ cursor: 'pointer', transition: 'all 0.2s' }}
-              title="Clique para alternar envio para WhatsApp"
+              title="Clique para alternar envio para WhatsApp (Baileys)"
               onClick={() => setChannel('whatsapp')}
             >
               <Smartphone size={14} />
-              WhatsApp: {waStatus === 'connected' ? `${waConnectedCount || 1}/5 Conectado(s)` : 'Off'}
+              Baileys: {waStatus === 'connected' ? `${waConnectedCount || 1}/5 Conectado(s)` : 'Off'}
+            </span>
+            <span 
+              className={`badge ${kapsoStatus === 'connected' ? 'success' : 'light'}`}
+              style={{ cursor: 'pointer', transition: 'all 0.2s' }}
+              title="Clique para alternar envio para WhatsApp Oficial (Kapso)"
+              onClick={() => setChannel('kapso')}
+            >
+              <Smartphone size={14} />
+              Kapso: {kapsoStatus === 'connected' ? 'Oficial Ativo' : 'Off'}
             </span>
             <span 
               className={`badge ${tgStatus === 'connected' ? 'info' : 'light'}`}
@@ -1448,12 +1471,12 @@ export default function MassMessage() {
             <span 
               className="badge" 
               style={{ 
-                backgroundColor: channel === 'whatsapp' ? '#16a34a' : '#0284c7', 
+                backgroundColor: channel === 'whatsapp' ? '#16a34a' : channel === 'kapso' ? '#059669' : '#0284c7', 
                 color: '#ffffff', 
                 fontWeight: 700 
               }}
             >
-              Canal: {channel === 'whatsapp' ? 'WhatsApp' : 'Telegram'}
+              Canal: {channel === 'whatsapp' ? 'WhatsApp (Baileys)' : channel === 'kapso' ? 'WhatsApp Oficial (Kapso)' : 'Telegram'}
             </span>
           </div>
         </div>
@@ -1487,8 +1510,8 @@ export default function MassMessage() {
                       <Smartphone size={24} />
                     </div>
                     <div className="channel-meta">
-                      <h4>WhatsApp (Até 5 Linhas em Rodízio)</h4>
-                      <p>Disparo direto alternando entre todos os números conectados</p>
+                      <h4>WhatsApp Baileys (Até 5 Linhas em Rodízio)</h4>
+                      <p>Conexão via QR Code — isolada da API Oficial Kapso</p>
                       <span className={`channel-status-pill ${waStatus === 'connected' ? 'connected' : 'disconnected'}`}>
                         {waStatus === 'connected'
                           ? `● ${waConnectedCount || 1}/5 Linha(s) Conectada(s)${waConnectedCount > 1 ? ' (Rodízio Ativo)' : ''}`
@@ -1498,6 +1521,32 @@ export default function MassMessage() {
                   </div>
                   {channel === 'whatsapp' && (
                     <div style={{ width: 28, height: 28, borderRadius: '50%', backgroundColor: '#22c55e', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Check size={18} />
+                    </div>
+                  )}
+                </div>
+
+                {/* Opção WhatsApp Oficial (Kapso) */}
+                <div 
+                  className={`channel-card ${channel === 'kapso' ? 'active-whatsapp' : ''}`}
+                  onClick={() => setChannel('kapso')}
+                >
+                  <div className="channel-info">
+                    <div className="channel-icon whatsapp">
+                      <Smartphone size={24} />
+                    </div>
+                    <div className="channel-meta">
+                      <h4>WhatsApp Oficial (Kapso / Meta Cloud)</h4>
+                      <p>Canal isolado via API Oficial da Meta — sem uso de QR Code</p>
+                      <span className={`channel-status-pill ${kapsoStatus === 'connected' ? 'connected' : 'disconnected'}`}>
+                        {kapsoStatus === 'connected'
+                          ? `● Oficial Ativo (${kapsoPhone})`
+                          : '○ Desativado (Configurar Kapso na aba Conexões)'}
+                      </span>
+                    </div>
+                  </div>
+                  {channel === 'kapso' && (
+                    <div style={{ width: 28, height: 28, borderRadius: '50%', backgroundColor: '#059669', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                       <Check size={18} />
                     </div>
                   )}

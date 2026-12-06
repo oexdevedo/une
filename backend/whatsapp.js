@@ -576,32 +576,7 @@ async function sendMessageRaw(workspaceId, jid, text, file, contactName = '', op
   const { checkMessageQuota } = require('./quota_service');
   await checkMessageQuota(workspaceId);
 
-  // Se a API Oficial do Kapso estiver habilitada para o workspace e for mensagem de texto, envia via Kapso
-  if (!file && text && !options.forceBaileys) {
-    try {
-      const kapso = require('./kapso');
-      const kapsoCfg = await kapso.getKapsoConfig(workspaceId);
-      if (kapsoCfg && kapsoCfg.enabled && kapsoCfg.api_key && kapsoCfg.phone_number_id) {
-        const result = await kapso.sendTextMessage(kapsoCfg.phone_number_id, jid, text, kapsoCfg.api_key);
-        const msgId = result?.messages?.[0]?.id || `kapso_${Date.now()}`;
-        return {
-          success: true,
-          provider: 'kapso',
-          messageId: msgId,
-          key: { id: msgId },
-          raw: result
-        };
-      }
-    } catch (kapsoErr) {
-      console.warn(`[Kapso] Falha ao enviar via Kapso para ${jid}:`, kapsoErr.message);
-      // Se não houver sessão Baileys conectada como fallback, propaga o erro do Kapso
-      const fallbackSlot = options._chosenSlot || pickNextConnectedSlot(workspaceId, options.slot);
-      if (!fallbackSlot) {
-        throw kapsoErr;
-      }
-    }
-  }
-
+  // Baileys 100% isolado do Kapso (API Oficial): sempre usa apenas sessões Baileys
   const chosenSlot = options._chosenSlot || pickNextConnectedSlot(workspaceId, options.slot) || 1;
   const sessionKey = getSessionKey(workspaceId, chosenSlot);
   const session = sessions[sessionKey];

@@ -4045,6 +4045,26 @@ app.post('/api/connections/kapso/test', async (req, res) => {
   }
 });
 
+app.post('/api/connections/kapso/send', async (req, res) => {
+  try {
+    const workspaceId = getEffectiveWorkspaceId(req);
+    const { to, text, template_name, language_code, components } = req.body;
+    if (!to || (!text && !template_name)) {
+      return res.status(400).json({ success: false, error: 'Informe o número (to) e o texto (text) ou template_name.' });
+    }
+    const kapso = require('./kapso');
+    const result = await kapso.sendMessage(workspaceId, to, text, {
+      templateName: template_name,
+      languageCode: language_code,
+      components
+    });
+    res.json({ success: true, result });
+  } catch (err) {
+    console.error('Erro ao enviar mensagem via Kapso:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 app.post('/api/webhooks/kapso', async (req, res) => {
   try {
     const webhookSecret = process.env.KAPSO_WEBHOOK_SECRET;
@@ -4082,17 +4102,25 @@ app.get('/api/contacts/:jid/avatar', async (req, res) => {
 });
 
 app.post('/api/messages/send', upload.single('file'), async (req, res) => {
-  const { to, text, contact_name, simulate_typing } = req.body;
+  const { to, text, contact_name, simulate_typing, channel, template_name, language_code } = req.body;
   const workspaceId = getEffectiveWorkspaceId(req);
   const file = req.file;
 
-  if (!to || (!text && !file)) {
-    return res.status(400).json({ success: false, error: 'Destinatário (to) e conteúdo (text ou arquivo) são obrigatórios.' });
+  if (!to || (!text && !file && !template_name)) {
+    return res.status(400).json({ success: false, error: 'Destinatário (to) e conteúdo (text, template_name ou arquivo) são obrigatórios.' });
   }
 
   try {
     let result;
-    if (to && to.endsWith('@telegram')) {
+    if (channel === 'kapso' || (to && to.endsWith('@kapso'))) {
+      // Canal Kapso (API Oficial) totalmente isolado do Baileys
+      const kapsoApi = require('./kapso');
+      const cleanTo = String(to).replace('@kapso', '');
+      result = await kapsoApi.sendMessage(workspaceId, cleanTo, text, {
+        templateName: template_name,
+        languageCode: language_code
+      });
+    } else if (channel === 'telegram' || (to && to.endsWith('@telegram'))) {
       const telegramUserApi = require('./telegram_user');
       const userStatus = await telegramUserApi.getStatus(workspaceId);
       if (userStatus && userStatus.connected) {
@@ -4102,6 +4130,7 @@ app.post('/api/messages/send', upload.single('file'), async (req, res) => {
         result = await telegramApi.sendMessage(workspaceId, to, text, file, contact_name);
       }
     } else {
+      // Canal WhatsApp Baileys (QR Code) totalmente isolado do Kapso
       const whatsappApi = require('./whatsapp');
       const shouldSimulate = simulate_typing === undefined ? true : (simulate_typing === true || simulate_typing === 'true');
       result = await whatsappApi.sendMessage(workspaceId, to, text, file, contact_name, {
