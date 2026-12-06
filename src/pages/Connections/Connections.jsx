@@ -747,6 +747,22 @@ export default function Connections({ isSubpage = false }) {
                   </button>
                 </div>
               </div>
+            ) : waStatus === 'connecting' ? (
+              <div className="empty-state">
+                <QrCode size={48} color="#F59E0B" />
+                <p>Conectando <strong>Linha #{activeWaSlot}</strong> ao WhatsApp e gerando QR Code...</p>
+                <p style={{ fontSize: '0.78rem', color: '#64748B', marginTop: '4px' }}>
+                  Aguarde alguns segundos. Se demorar, verifique se o servidor backend tem acesso à internet.
+                </p>
+                <div style={{ display: 'flex', gap: '8px', marginTop: '14px', justifyContent: 'center' }}>
+                  <button className="btn-secondary" onClick={() => startWhatsApp(true, activeWaSlot)} disabled={isLoadingWA}>
+                    <Refresh size={14} /> Tentar Novamente
+                  </button>
+                  <button className="btn-secondary" style={{ borderColor: '#EF4444', color: '#EF4444' }} onClick={() => disconnectWhatsApp(activeWaSlot)}>
+                    <Close size={14} /> Cancelar
+                  </button>
+                </div>
+              </div>
             ) : (
               <div className="empty-state">
                 <QrCode size={48} color="#A1A1AA" />
