@@ -38,12 +38,17 @@ async function connectToWhatsApp(workspaceId, forceNew = false, slot = 1) {
       reconnectTimeouts[sessionKey] = null;
     }
     if (session.sock) {
-      try { session.sock.end(); } catch (e) {}
+      const oldSock = session.sock;
       session.sock = null;
+      try { oldSock.ev.removeAllListeners('connection.update'); } catch (e) {}
+      try { oldSock.ev.removeAllListeners('creds.update'); } catch (e) {}
+      try { oldSock.ev.removeAllListeners('messages.upsert'); } catch (e) {}
+      try { oldSock.end(); } catch (e) {}
     }
     clearWhatsAppAuthDir(workspaceId, numSlot);
     session.status = 'disconnected';
     session.currentQR = '';
+    session.lastError = null;
   } else if (session.status === 'connected' || session.status === 'connecting') {
     return;
   }
@@ -96,6 +101,9 @@ async function connectToWhatsApp(workspaceId, forceNew = false, slot = 1) {
   });
 
   sock.ev.on('connection.update', (update) => {
+    // Ignora eventos atrasados de sockets antigos que já foram substituídos/encerrados
+    if (session.sock !== sock) return;
+
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
@@ -104,15 +112,18 @@ async function connectToWhatsApp(workspaceId, forceNew = false, slot = 1) {
       session.status = 'connecting';
       session.isBanned = false;
       session.banReason = null;
+      session.lastError = null;
     }
 
     if (connection === 'close') {
       const statusCode = (lastDisconnect?.error)?.output?.statusCode;
+      const errMsg = lastDisconnect?.error?.message || null;
       const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401 || statusCode === 403;
       const shouldReconnect = !isLoggedOut;
-      console.log(`🔌 WhatsApp Linha #${numSlot} desconectado (Workspace ${workspaceId}). Código: ${statusCode}. Reconectar? ${shouldReconnect}`);
+      console.log(`🔌 WhatsApp Linha #${numSlot} desconectado (Workspace ${workspaceId}). Código: ${statusCode}. Motivo: ${errMsg || 'N/A'}. Reconectar? ${shouldReconnect}`);
       session.status = 'disconnected';
       session.currentQR = '';
+      session.lastError = errMsg ? `${errMsg} (Código ${statusCode || 'desconhecido'})` : (statusCode ? `Código ${statusCode}` : null);
 
       if (shouldReconnect) {
         session.isBanned = false;
@@ -543,12 +554,16 @@ async function disconnectWhatsApp(workspaceId, slot = 1) {
   }
   const session = sessions[sessionKey];
   if (session && session.sock) {
-    try {
-      await session.sock.logout();
-    } catch (e) {
-      try { session.sock.end(); } catch (err) {}
-    }
+    const oldSock = session.sock;
     session.sock = null;
+    try { oldSock.ev.removeAllListeners('connection.update'); } catch (e) {}
+    try { oldSock.ev.removeAllListeners('creds.update'); } catch (e) {}
+    try { oldSock.ev.removeAllListeners('messages.upsert'); } catch (e) {}
+    try {
+      await oldSock.logout();
+    } catch (e) {
+      try { oldSock.end(); } catch (err) {}
+    }
   }
   clearWhatsAppAuthDir(workspaceId, numSlot);
   sessions[sessionKey] = { sock: null, status: 'disconnected', currentQR: '', messages: [], slot: numSlot };
