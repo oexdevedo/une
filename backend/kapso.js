@@ -37,8 +37,14 @@ const META_GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v24.0';
 const getEnvApiKey = () => (process.env.KAPSO_API_KEY || '').trim();
 const DEFAULT_KAPSO_PROJECT_ID = process.env.KAPSO_PROJECT_ID || 'c304d414-7020-434d-8428-31e146ef797d';
 const DEFAULT_KAPSO_CONFIG_ID = process.env.KAPSO_CONFIG_ID || 'd472b5c1-af21-44c3-8927-55e03005cdfd';
-const DEFAULT_KAPSO_PHONE_NUMBER_ID = process.env.KAPSO_PHONE_NUMBER_ID || '1433497993188296';
-const DEFAULT_KAPSO_WABA_ID = process.env.KAPSO_WABA_ID || '1150884580867044';
+const SANDBOX_WABA_ID = '2102230076919824';
+const PRODUCTION_WABA_ID = '1150884580867044';
+const DEFAULT_KAPSO_PHONE_NUMBER_ID = (process.env.KAPSO_PHONE_NUMBER_ID && process.env.KAPSO_PHONE_NUMBER_ID !== '597907523413541')
+  ? process.env.KAPSO_PHONE_NUMBER_ID
+  : '1433497993188296';
+const DEFAULT_KAPSO_WABA_ID = (process.env.KAPSO_WABA_ID && process.env.KAPSO_WABA_ID !== SANDBOX_WABA_ID)
+  ? process.env.KAPSO_WABA_ID
+  : PRODUCTION_WABA_ID;
 const DEFAULT_KAPSO_DISPLAY_PHONE = process.env.KAPSO_DISPLAY_PHONE || '+1 202-908-1770';
 
 // Cache de idempotência para evitar processamento duplicado em retries de webhook
