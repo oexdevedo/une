@@ -119,28 +119,37 @@ async function getKapsoConfig(workspaceId = 1) {
     );
     row = await database.get('SELECT * FROM kapso_configs WHERE workspace_id = ?', [workspaceId]);
   } else {
-    // Atualiza metadados de produção se ainda estiver apontando para o número Sandbox antigo ou vazio
+    // Atualiza metadados de produção se ainda estiver apontando para o número/WABA Sandbox antigo ou vazio
     const needsProdMigration =
       !row.phone_number_id ||
       row.phone_number_id === '597907523413541' ||
-      !row.business_account_id;
+      !row.business_account_id ||
+      (row.phone_number_id === DEFAULT_KAPSO_PHONE_NUMBER_ID && row.business_account_id === '2102230076919824');
     if (needsProdMigration) {
       const nextPhoneId = (!row.phone_number_id || row.phone_number_id === '597907523413541')
         ? DEFAULT_KAPSO_PHONE_NUMBER_ID
         : row.phone_number_id;
+      const nextWabaId = (!row.business_account_id || row.business_account_id === '2102230076919824')
+        ? DEFAULT_KAPSO_WABA_ID
+        : row.business_account_id;
       const nextDisplay = (!row.display_phone_number || row.display_phone_number === '+56920403095')
         ? DEFAULT_KAPSO_DISPLAY_PHONE
         : row.display_phone_number;
       await database.run(
         `UPDATE kapso_configs
          SET phone_number_id = ?,
-             business_account_id = COALESCE(NULLIF(business_account_id, ''), ?),
+             business_account_id = ?,
              config_id = COALESCE(NULLIF(config_id, ''), ?),
              display_phone_number = ?,
              updated_at = CURRENT_TIMESTAMP
          WHERE workspace_id = ?`,
-        [nextPhoneId, DEFAULT_KAPSO_WABA_ID, DEFAULT_KAPSO_CONFIG_ID, nextDisplay, workspaceId]
+        [nextPhoneId, nextWabaId, DEFAULT_KAPSO_CONFIG_ID, nextDisplay, workspaceId]
       );
+      persistKapsoEnv({
+        KAPSO_PHONE_NUMBER_ID: nextPhoneId,
+        KAPSO_WABA_ID: nextWabaId,
+        KAPSO_DISPLAY_PHONE: nextDisplay
+      });
       row = await database.get('SELECT * FROM kapso_configs WHERE workspace_id = ?', [workspaceId]);
     }
   }
