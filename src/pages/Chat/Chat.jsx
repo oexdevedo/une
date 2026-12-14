@@ -292,7 +292,30 @@ export default function Chat() {
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        alert(errData.error || 'Erro ao enviar mensagem.');
+        const isOutside24h =
+          errData.code === 'OUTSIDE_24H_WINDOW' ||
+          String(errData.error || '').toLowerCase().includes('24-hour') ||
+          String(errData.error || '').toLowerCase().includes('janela de 24h');
+
+        if (targetChannel === 'kapso' && isOutside24h) {
+          const preferredTpl =
+            kapsoTemplates.find(t => t.name === selectedKapsoTemplate && t.status === 'APPROVED')?.name ||
+            kapsoTemplates.find(t => t.name === 'atendimento_unne' && t.status === 'APPROVED')?.name ||
+            kapsoTemplates.find(t => t.status === 'APPROVED')?.name ||
+            errData.suggested_template ||
+            'atendimento_unne';
+
+          const confirmFallback = window.confirm(
+            `⏳ A janela de 24h da Meta está fechada para este contato (texto livre só libera depois que o cliente responder).\n\nDeseja enviar o template aprovado "${preferredTpl}" agora para abrir a conversa?`
+          );
+          if (confirmFallback) {
+            await handleSendKapsoTemplate(preferredTpl);
+          } else {
+            setInputValue(textToSend);
+          }
+        } else {
+          alert(errData.error || 'Erro ao enviar mensagem.');
+        }
       }
       // A mensagem será retornada pelo polling do useEffect, então não precisamos atualizar o state local.
       // Se quisermos, poderíamos usar um state local de loading ou optimistic UI,
@@ -302,10 +325,10 @@ export default function Chat() {
     }
   };
 
-  const handleSendKapsoTemplate = async () => {
-    if (!activeContactId || !selectedKapsoTemplate || sendingTemplate) return;
-    const tpl = kapsoTemplates.find(t => t.name === selectedKapsoTemplate);
-    if (!tpl) return;
+  const handleSendKapsoTemplate = async (overrideTemplateName) => {
+    const targetName = (typeof overrideTemplateName === 'string' && overrideTemplateName) ? overrideTemplateName : selectedKapsoTemplate;
+    if (!activeContactId || !targetName || sendingTemplate) return;
+    const tpl = kapsoTemplates.find(t => t.name === targetName) || { name: targetName, language: 'pt_BR', status: 'APPROVED', components: [] };
     if (tpl.status && tpl.status !== 'APPROVED') {
       alert(`O template "${tpl.name}" ainda está com status ${tpl.status} na Meta. Aguarde a aprovação (costuma levar 1-2 minutos) e clique em atualizar.`);
       return;
@@ -467,6 +490,9 @@ export default function Chat() {
             contactsMap[contactId].msg = msg.text;
             contactsMap[contactId].time = new Date(msg.timestamp * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             contactsMap[contactId].lastTimestamp = Math.max(contactsMap[contactId].lastTimestamp || 0, msg.timestamp || 0);
+            if (!msg.fromMe) {
+              contactsMap[contactId].lastInboundTimestamp = Math.max(contactsMap[contactId].lastInboundTimestamp || 0, msg.timestamp || 0);
+            }
 
             if (validName && isPlaceholder(contactsMap[contactId].name)) {
               contactsMap[contactId].name = validName;
@@ -1029,18 +1055,32 @@ export default function Chat() {
           )}
         </div>
 
-        {activeContactId && activeContactId.endsWith('@kapso') && (
+        {activeContactId && activeContactId.endsWith('@kapso') && (() => {
+          const nowSec = Math.floor(Date.now() / 1000);
+          const lastIn = activeContact?.lastInboundTimestamp || 0;
+          const is24hOpen = lastIn > 0 && (nowSec - lastIn) < 24 * 60 * 60;
+          return (
           <div style={{
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
             flexWrap: 'wrap',
             padding: '8px 16px',
-            backgroundColor: '#ECFDF5',
-            borderTop: '1px solid #A7F3D0',
+            backgroundColor: is24hOpen ? '#ECFDF5' : '#FFFBEB',
+            borderTop: `1px solid ${is24hOpen ? '#A7F3D0' : '#FDE68A'}`,
             fontSize: '0.8rem'
           }}>
-            <span style={{ fontWeight: 700, color: '#065F46' }}>📩 Template Meta (fora das 24h):</span>
+            <span style={{
+              fontWeight: 700,
+              color: is24hOpen ? '#065F46' : '#92400E',
+              padding: '2px 8px',
+              borderRadius: '999px',
+              background: is24hOpen ? '#D1FAE5' : '#FEF3C7',
+              fontSize: '0.75rem'
+            }}>
+              {is24hOpen ? '🟢 Janela 24h aberta (texto livre)' : '🟡 Janela 24h fechada (envie um Template)'}
+            </span>
+            <span style={{ fontWeight: 700, color: '#065F46' }}>📩 Template Meta:</span>
             <select
               value={selectedKapsoTemplate}
               onChange={(e) => setSelectedKapsoTemplate(e.target.value)}
@@ -1131,7 +1171,8 @@ export default function Chat() {
               ↻ Atualizar
             </button>
           </div>
-        )}
+          );
+        })()}
 
         <div className="chat-input-container">
           {isRecording ? (

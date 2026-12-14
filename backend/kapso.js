@@ -518,6 +518,9 @@ async function sendMessage(workspaceId, to, text, options = {}) {
   }
 
   let result;
+  let usedTemplateName = options.templateName || '';
+  let fallbackUsed = false;
+
   if (options.templateName) {
     result = await sendTemplateMessage(
       cfg.phone_number_id,
@@ -530,7 +533,39 @@ async function sendMessage(workspaceId, to, text, options = {}) {
   } else if (Array.isArray(options.buttons) && options.buttons.length > 0) {
     result = await sendInteractiveButtons(cfg.phone_number_id, to, text, options.buttons, cfg.api_key);
   } else {
-    result = await sendTextMessage(cfg.phone_number_id, to, text, cfg.api_key);
+    try {
+      result = await sendTextMessage(cfg.phone_number_id, to, text, cfg.api_key);
+    } catch (sendErr) {
+      const msgLower = String(sendErr?.message || '').toLowerCase();
+      const isOutside24h =
+        msgLower.includes('24-hour') ||
+        msgLower.includes('24 hour') ||
+        msgLower.includes('non-template') ||
+        msgLower.includes('131047');
+
+      if (isOutside24h) {
+        if (options.autoFallbackTemplate) {
+          usedTemplateName = options.autoFallbackTemplate;
+          fallbackUsed = true;
+          result = await sendTemplateMessage(
+            cfg.phone_number_id,
+            to,
+            usedTemplateName,
+            options.languageCode || 'pt_BR',
+            [],
+            cfg.api_key
+          );
+        } else {
+          const err = new Error('Janela de 24h da Meta fechada para este contato. Envie um Template aprovado para abrir a conversa.');
+          err.code = 'OUTSIDE_24H_WINDOW';
+          err.statusCode = 422;
+          err.suggestedTemplate = 'atendimento_unne';
+          throw err;
+        }
+      } else {
+        throw sendErr;
+      }
+    }
   }
 
   const msgId = result?.messages?.[0]?.id || `kapso_${Date.now()}`;
@@ -539,8 +574,8 @@ async function sendMessage(workspaceId, to, text, options = {}) {
     id: msgId,
     phone: cleanTo,
     fromMe: true,
-    text: options.templateName ? `[Template: ${options.templateName}] ${text || ''}`.trim() : text,
-    type: options.templateName ? 'template' : 'text',
+    text: usedTemplateName ? `[Template: ${usedTemplateName}] ${fallbackUsed ? '(Abertura de janela 24h)' : (text || '')}`.trim() : text,
+    type: usedTemplateName ? 'template' : 'text',
     timestamp: Math.floor(Date.now() / 1000),
     pushName: options.contactName || cleanTo
   });
@@ -548,6 +583,8 @@ async function sendMessage(workspaceId, to, text, options = {}) {
   return {
     success: true,
     provider: 'kapso',
+    fallbackUsed,
+    templateName: usedTemplateName || undefined,
     messageId: msgId,
     key: { id: msgId },
     usedPhone: cfg.display_phone_number || cfg.phone_number_id,

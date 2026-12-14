@@ -4190,7 +4190,7 @@ app.get('/api/contacts/:jid/avatar', async (req, res) => {
 });
 
 app.post('/api/messages/send', upload.single('file'), async (req, res) => {
-  const { to, text, contact_name, simulate_typing, channel, template_name, language_code } = req.body;
+  const { to, text, contact_name, simulate_typing, channel, template_name, language_code, auto_fallback_template } = req.body;
   const workspaceId = getEffectiveWorkspaceId(req);
   const file = req.file;
 
@@ -4206,7 +4206,9 @@ app.post('/api/messages/send', upload.single('file'), async (req, res) => {
       const cleanTo = String(to).replace('@kapso', '');
       result = await kapsoApi.sendMessage(workspaceId, cleanTo, text, {
         templateName: template_name,
-        languageCode: language_code
+        languageCode: language_code,
+        autoFallbackTemplate: auto_fallback_template,
+        contactName: contact_name
       });
     } else if (channel === 'telegram' || (to && to.endsWith('@telegram'))) {
       const telegramUserApi = require('./telegram_user');
@@ -4228,7 +4230,12 @@ app.post('/api/messages/send', upload.single('file'), async (req, res) => {
     res.json({ success: true, result });
   } catch (error) {
     console.error('Error sending message:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(error.statusCode || 500).json({
+      success: false,
+      error: error.message,
+      code: error.code || undefined,
+      suggested_template: error.suggestedTemplate || undefined
+    });
   }
 });
 
